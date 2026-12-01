@@ -9,7 +9,7 @@ from measured import (
     Quantity,
     Unit,
     approximately,
-    systems,  # noqa: F401  # pyright: ignore[reportUnusedImport] registers every unit system
+    systems,  # noqa: F401
 )
 from measured.hypothesis import units
 from measured.iec import Byte, Kibi

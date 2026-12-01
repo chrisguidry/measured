@@ -12,13 +12,13 @@ from measured import (
     Prefix,
     Quantity,
     Unit,
-    systems,  # noqa: F401  # pyright: ignore[reportUnusedImport] registers every unit system
+    systems,  # noqa: F401
 )
 
 DIMENSIONS = sorted(Dimension.fundamental(), key=lambda d: d.exponents)
-PREFIXES = sorted(Prefix._by_name.values(), key=lambda p: (p.base, p.exponent))  # pyright: ignore[reportPrivateUsage] internal to measured
+PREFIXES = sorted(Prefix._by_name.values(), key=lambda p: (p.base, p.exponent))
 BASE_UNITS = sorted(Unit.base(), key=lambda u: u.name or "")
-UNITS = sorted(Unit._known.values(), key=lambda u: u.name or "")  # pyright: ignore[reportPrivateUsage] internal to measured
+UNITS = sorted(Unit._known.values(), key=lambda u: u.name or "")
 for this in BASE_UNITS:
     UNITS.append(this**2)
     UNITS.append(this**3)

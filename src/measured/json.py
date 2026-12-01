@@ -34,7 +34,7 @@ class MeasuredJSONDecoder(JSONDecoder):
             strict=strict,
         )
 
-    def object_hook(self, o: Dict[str, Any]) -> Union[MeasuredType, Dict[str, Any]]:
+    def object_hook(self, o: Dict[str, Any]) -> Union[MeasuredType, Dict[str, Any]]:  # ty: ignore[incompatible-mutable-override] JSONDecoder declares object_hook as an attribute, which this method overrides
         type_name = o.get("__measured__")
 
         if type_name == "Dimension":
@@ -53,12 +53,12 @@ class MeasuredJSONDecoder(JSONDecoder):
 def codecs_installed() -> Generator[None, None, None]:
     """A context within which the standard library's `json` module will be aware of
     how to encode and decode `measured` objects."""
-    if isinstance(json._default_encoder, MeasuredJSONEncoder):  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType] typeshed omits json's module-level codecs
+    if isinstance(json._default_encoder, MeasuredJSONEncoder):  # ty: ignore[missing-attribute] typeshed omits json's module-level codecs
         yield
         return
 
-    original_encoder = json._default_encoder  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType, reportUnknownVariableType] typeshed omits json's module-level codecs
-    original_decoder = json._default_decoder  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType, reportUnknownVariableType] typeshed omits json's module-level codecs
+    original_encoder = json._default_encoder  # ty: ignore[missing-attribute] typeshed omits json's module-level codecs
+    original_decoder = json._default_decoder  # ty: ignore[missing-attribute] typeshed omits json's module-level codecs
     original_object_hook = cast(Dict[str, Any], json.loads.__kwdefaults__)[
         "object_hook"
     ]
@@ -66,8 +66,8 @@ def codecs_installed() -> Generator[None, None, None]:
     encoder = MeasuredJSONEncoder()
     decoder = MeasuredJSONDecoder()
 
-    json._default_encoder = encoder  # pyright: ignore[reportAttributeAccessIssue] typeshed omits json's module-level codecs
-    json._default_decoder = decoder  # pyright: ignore[reportAttributeAccessIssue] typeshed omits json's module-level codecs
+    json._default_encoder = encoder  # ty: ignore[missing-attribute] typeshed omits json's module-level codecs
+    json._default_decoder = decoder  # ty: ignore[missing-attribute] typeshed omits json's module-level codecs
     cast(Dict[str, Any], json.loads.__kwdefaults__)["object_hook"] = decoder.object_hook
 
     try:
@@ -83,8 +83,8 @@ def codecs_installed() -> Generator[None, None, None]:
     try:
         yield
     finally:
-        json._default_encoder = original_encoder  # pyright: ignore[reportAttributeAccessIssue] typeshed omits json's module-level codecs
-        json._default_decoder = original_decoder  # pyright: ignore[reportAttributeAccessIssue] typeshed omits json's module-level codecs
+        json._default_encoder = original_encoder  # ty: ignore[missing-attribute] typeshed omits json's module-level codecs
+        json._default_decoder = original_decoder  # ty: ignore[missing-attribute] typeshed omits json's module-level codecs
         cast(Dict[str, Any], json.loads.__kwdefaults__)["object_hook"] = (
             original_object_hook
         )

@@ -60,7 +60,7 @@ $ uv run pytest
 $ uv run prek run --all-files
 ```
 
-`prek` runs ruff, codespell, loq, and pyright.  To build the documentation:
+`prek` runs ruff, codespell, loq, and ty.  To build the documentation:
 
 ```bash
 $ uv run mkdocs build
