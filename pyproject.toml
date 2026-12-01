@@ -69,7 +69,6 @@ dev = [
     # argument that pymdown-extensions 12 requires, so the docs build fails.
     "pymdown-extensions<13",
     "pydantic>2",
-    "pyright",
     "pytest",
     "pytest-asyncio",
     "pytest-benchmark",
@@ -78,6 +77,7 @@ dev = [
     "ruff",
     "snakeviz",
     "sqlalchemy",
+    "ty>=1",
     "typer",
     "tuna",
 ]
@@ -109,18 +109,9 @@ exclude = ["src/measured/_parser.py"]
 # The notebooks explore the whole namespace with star imports.
 "tests/notebooks/*.ipynb" = ["F403", "F405"]
 
-[tool.pyright]
-include = ["src", "tests"]
-# pyright infers different types from lark's generated parser on newer Pythons,
-# so it checks against the oldest supported version whatever the interpreter.
-pythonVersion = "3.11"
-typeCheckingMode = "strict"
-enableTypeIgnoreComments = false
-reportUnnecessaryTypeIgnoreComment = "error"
+[tool.ty.src]
 # lark generates this module from measured.lark
-ignore = ["src/measured/_parser.py"]
-venvPath = "."
-venv = ".venv"
+exclude = ["src/measured/_parser.py"]
 
 [tool.pytest.ini_options]
 minversion = "7.1"

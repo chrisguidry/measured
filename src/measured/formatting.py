@@ -102,7 +102,7 @@ def dimension_str(dimension: "Dimension") -> str:
     return (
         "⋅".join(
             f"{fundamental.symbol}{superscript(dimension.exponents[i])}"
-            for i, fundamental in enumerate(dimension._fundamental)  # pyright: ignore[reportPrivateUsage] internal to measured
+            for i, fundamental in enumerate(dimension._fundamental)
             if dimension.exponents[i] != 0
         )
         or "?"
@@ -137,7 +137,7 @@ def dimension_mathml(dimension: "Dimension") -> str:
                 "</mn>"
                 "</msup>"
             )
-            for i, dimension in enumerate(dimension._fundamental)  # pyright: ignore[reportPrivateUsage] internal to measured
+            for i, dimension in enumerate(dimension._fundamental)
             if numerator.exponents[i] != 0
         )
         or "<mi>1</mi>"
@@ -152,7 +152,7 @@ def dimension_mathml(dimension: "Dimension") -> str:
             "</mn>"
             "</msup>"
         )
-        for i, dimension in enumerate(dimension._fundamental)  # pyright: ignore[reportPrivateUsage] internal to measured
+        for i, dimension in enumerate(dimension._fundamental)
         if denominator.exponents[i] != 0
     )
 

@@ -6,10 +6,10 @@ from typing import Generator, Iterable, Optional, Set, Tuple
 from measured import (
     Quantity,
     Unit,
-    _add,  # pyright: ignore[reportPrivateUsage] internal to measured
-    _mul,  # pyright: ignore[reportPrivateUsage] internal to measured
+    _add,
+    _mul,
     conversions,
-    systems,  # noqa: F401  # pyright: ignore[reportUnusedImport] registers every unit system
+    systems,  # noqa: F401
 )
 
 parser = ArgumentParser(
@@ -44,11 +44,11 @@ def all_equivalents(
     else:
         visited.add(unit)
 
-    for other, ratio in conversions._ratios[unit].items():  # pyright: ignore[reportPrivateUsage] internal to measured
+    for other, ratio in conversions._ratios[unit].items():
         if other in visited:
             continue
 
-        offset = conversions._offsets[unit].get(other, 0)  # pyright: ignore[reportPrivateUsage] internal to measured
+        offset = conversions._offsets[unit].get(other, 0)
 
         magnitude = _add(_mul(quantity.magnitude, ratio), offset)
         next_quantity = Quantity(magnitude, other)
@@ -77,7 +77,7 @@ def dot_aligned(
 
 
 def print_unit_list() -> None:
-    for symbol, unit in Unit._by_symbol.items():  # pyright: ignore[reportPrivateUsage] internal to measured
+    for symbol, unit in Unit._by_symbol.items():
         print(f"{symbol} ({unit.name}, {unit.dimension.name or unit.dimension.symbol})")
 
 

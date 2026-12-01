@@ -98,19 +98,19 @@ def test_quantity_field() -> None:
 
 
 def test_dimension_field_from_string() -> None:
-    model = ExampleModel(dimension="length")  # pyright: ignore[reportArgumentType] the test passes a type the call rejects
+    model = ExampleModel(dimension="length")
     assert model.dimension == Length
     assert model.dimension is Length
 
 
 def test_prefix_field_from_string() -> None:
-    model = ExampleModel(prefix="kilo")  # pyright: ignore[reportArgumentType] the test passes a type the call rejects
+    model = ExampleModel(prefix="kilo")
     assert model.prefix == Kilo
     assert model.prefix is Kilo
 
 
 def test_unit_field_from_string() -> None:
-    model = ExampleModel(unit="meter")  # pyright: ignore[reportArgumentType] the test passes a type the call rejects
+    model = ExampleModel(unit="meter")
     assert model.unit == Meter
     assert model.unit is Meter
 
@@ -137,37 +137,37 @@ def test_quantity_field_from_none() -> None:
 
 def test_dimension_field_from_incompatible() -> None:
     with pytest.raises(ValueError):
-        ExampleModel(dimension=11)  # pyright: ignore[reportArgumentType] the test passes a type the call rejects
+        ExampleModel(dimension=11)
 
 
 def test_prefix_field_from_incompatible() -> None:
     with pytest.raises(ValueError):
-        ExampleModel(prefix=11)  # pyright: ignore[reportArgumentType] the test passes a type the call rejects
+        ExampleModel(prefix=11)
 
 
 def test_unit_field_from_incompatible() -> None:
     with pytest.raises(ValueError):
-        ExampleModel(unit=11)  # pyright: ignore[reportArgumentType] the test passes a type the call rejects
+        ExampleModel(unit=11)
 
 
 def test_quantity_field_from_incompatible() -> None:
     with pytest.raises(ValueError):
-        ExampleModel(quantity=11)  # pyright: ignore[reportArgumentType] the test passes a type the call rejects
+        ExampleModel(quantity=11)
 
 
 def test_dimension_field_from_string_must_exist() -> None:
     with pytest.raises(ValueError, match="'flibbity' is not a named Dimension"):
-        ExampleModel(dimension="flibbity")  # pyright: ignore[reportArgumentType] the test passes a type the call rejects
+        ExampleModel(dimension="flibbity")
 
 
 def test_prefix_field_from_string_must_exist() -> None:
     with pytest.raises(ValueError, match="'kibbity' is not a named Prefix"):
-        ExampleModel(prefix="kibbity")  # pyright: ignore[reportArgumentType] the test passes a type the call rejects
+        ExampleModel(prefix="kibbity")
 
 
 def test_unit_field_from_string_must_exist() -> None:
     with pytest.raises(ValueError, match="'kibbity' is not a named Unit"):
-        ExampleModel(unit="kibbity")  # pyright: ignore[reportArgumentType] the test passes a type the call rejects
+        ExampleModel(unit="kibbity")
 
 
 @pytest.fixture

@@ -27,7 +27,7 @@ from measured import (
     Unit,
     Volume,
     VolumetricFlow,
-    systems,  # noqa: F401  # pyright: ignore[reportUnusedImport] registers every unit system
+    systems,  # noqa: F401
 )
 from measured.electronics import dBW
 from measured.formatting import superscript
@@ -183,7 +183,7 @@ def pretty(output: StringIO) -> RepresentationPrinter:
 def test_pretty_repr_includes_string_and_repr_of_self(
     formattable: Formattable, pretty: RepresentationPrinter, output: StringIO
 ) -> None:
-    formattable._repr_pretty_(pretty, False)  # pyright: ignore[reportPrivateUsage] IPython's protocol method
+    formattable._repr_pretty_(pretty, False)
     assert str(formattable) in output.getvalue()
     assert repr(formattable) in output.getvalue()
 
@@ -202,7 +202,7 @@ def test_pretty_repr_includes_string_of_self(
     pretty: RepresentationPrinter,
     output: StringIO,
 ) -> None:
-    formattable._repr_pretty_(pretty, False)  # pyright: ignore[reportPrivateUsage] IPython's protocol method
+    formattable._repr_pretty_(pretty, False)
     assert formattable.__format__(specifier) in output.getvalue()
 
 
@@ -238,7 +238,7 @@ def test_pretty_repr_includes_string_of_self(
     ],
 )
 def test_html_is_mathml(formattable: Formattable) -> None:
-    math = ElementTree.fromstring(formattable._repr_html_())  # pyright: ignore[reportPrivateUsage] IPython's protocol method
+    math = ElementTree.fromstring(formattable._repr_html_())  # ty: ignore[missing-argument] ty does not bind the callable that formatting.mathml returns as a method
     assert math.tag == "math"
 
 
@@ -250,7 +250,7 @@ def test_html_is_mathml(formattable: Formattable) -> None:
     ],
 )
 def test_mathml_root_is_fraction(formattable: Formattable) -> None:
-    math = ElementTree.fromstring(formattable._repr_html_())  # pyright: ignore[reportPrivateUsage] IPython's protocol method
+    math = ElementTree.fromstring(formattable._repr_html_())  # ty: ignore[missing-argument] ty does not bind the callable that formatting.mathml returns as a method
     assert math[0].tag == "mfrac"
 
 
@@ -266,7 +266,7 @@ def test_mathml_root_is_fraction(formattable: Formattable) -> None:
     ],
 )
 def test_mathml_root_is_identifier(formattable: Formattable) -> None:
-    math = ElementTree.fromstring(formattable._repr_html_())  # pyright: ignore[reportPrivateUsage] IPython's protocol method
+    math = ElementTree.fromstring(formattable._repr_html_())  # ty: ignore[missing-argument] ty does not bind the callable that formatting.mathml returns as a method
     assert math[0].tag == "mi"
 
 
@@ -291,5 +291,5 @@ def test_mathml_root_is_identifier(formattable: Formattable) -> None:
     ],
 )
 def test_mathml_root_is_subexpression(formattable: Formattable) -> None:
-    math = ElementTree.fromstring(formattable._repr_html_())  # pyright: ignore[reportPrivateUsage] IPython's protocol method
+    math = ElementTree.fromstring(formattable._repr_html_())  # ty: ignore[missing-argument] ty does not bind the callable that formatting.mathml returns as a method
     assert math[0].tag == "mrow"

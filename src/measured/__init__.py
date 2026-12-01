@@ -443,13 +443,13 @@ class Dimension:
 
             return cls._by_name[value]
 
-        if isinstance(value, Dimension):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(value, Dimension):
             return value
 
         raise ValueError(f"No conversion from {value!r} to Dimension")
 
-    __repr__ = formatting.dimension_repr  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
-    __str__ = formatting.dimension_str  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
+    __repr__ = formatting.dimension_repr
+    __str__ = formatting.dimension_str
     _repr_pretty_ = formatting.dimension_pretty
     _repr_html_ = formatting.mathml(formatting.dimension_mathml)
 
@@ -483,7 +483,7 @@ class Dimension:
         return Dimension(tuple(s + o for s, o in zip(left.exponents, right.exponents)))
 
     def __mul__(self, other: "Dimension") -> "Dimension":
-        if not isinstance(other, Dimension):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(other, Dimension):
             return NotImplemented
 
         return Dimension._multiply(self, other)
@@ -494,20 +494,20 @@ class Dimension:
         return Dimension(tuple(s - o for s, o in zip(left.exponents, right.exponents)))
 
     def __truediv__(self, other: "Dimension") -> "Dimension":
-        if not isinstance(other, Dimension):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(other, Dimension):
             return NotImplemented
 
         return Dimension._divide(self, other)
 
     def __pow__(self, power: int) -> "Dimension":
-        if not isinstance(power, int):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(power, int):
             return NotImplemented
 
         return Dimension(tuple(s * power for s in self.exponents))
 
     def root(self, degree: int) -> "Dimension":
         """Returns the nth root of this Dimension"""
-        if not isinstance(degree, int):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(degree, int):
             raise TypeError(f"degree should be an integer, not {type(degree)}")
 
         if degree == 0:
@@ -725,13 +725,13 @@ class Prefix:
 
             return cls._by_name[value]
 
-        if isinstance(value, Prefix):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(value, Prefix):
             return value
 
         raise ValueError(f"No conversion from {value!r} to Prefix")
 
-    __repr__ = formatting.prefix_repr  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
-    __str__ = formatting.prefix_str  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
+    __repr__ = formatting.prefix_repr
+    __str__ = formatting.prefix_str
     _repr_pretty_ = formatting.prefix_pretty
     _repr_html_ = formatting.mathml(formatting.prefix_mathml)
 
@@ -768,7 +768,7 @@ class Prefix:
         if isinstance(other, Unit):
             return Unit(other.prefix * self, other.factors, other.dimension)
 
-        if isinstance(other, NUMERIC_CLASSES):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(other, NUMERIC_CLASSES):
             return (other * One) * self.quantify()
 
         return NotImplemented
@@ -776,7 +776,7 @@ class Prefix:
     __rmul__ = __mul__
 
     def __truediv__(self, other: "Prefix") -> "Prefix":
-        if not isinstance(other, Prefix):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(other, Prefix):
             return NotImplemented
 
         if other.base == 0:
@@ -796,7 +796,7 @@ class Prefix:
 
     def root(self, degree: int) -> "Prefix":
         """Returns the nth root of this Prefix"""
-        if not isinstance(degree, int):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(degree, int):
             raise TypeError(f"degree should be an integer, not {type(degree)}")
 
         if degree == 0:
@@ -1081,13 +1081,13 @@ class Unit:
 
             return cls._by_name[value]
 
-        if isinstance(value, Unit):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(value, Unit):
             return value
 
         raise ValueError(f"No conversion from {value!r} to Unit")
 
-    __repr__ = formatting.unit_repr  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
-    __str__ = formatting.unit_str  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
+    __repr__ = formatting.unit_repr
+    __str__ = formatting.unit_str
     __format__ = formatting.unit_format
     _repr_pretty_ = formatting.unit_pretty
     _repr_html_ = formatting.mathml(formatting.unit_mathml)
@@ -1123,7 +1123,7 @@ class Unit:
             >>> assert Unit.parse('m^2/s') == Unit.parse('m²⋅s⁻¹')
             >>> assert Unit.parse('m^2*s') == Unit.parse('m²⋅s')
         """
-        return cast(Unit, parser.parse(string, start="unit"))  # pyright: ignore[reportUnknownMemberType] lark generates _parser without annotations
+        return cast(Unit, parser.parse(string, start="unit"))
 
     @classmethod
     def _simplify(cls, factors: Mapping["Unit", int]) -> Dict["Unit", int]:
@@ -1184,7 +1184,7 @@ class Unit:
         if isinstance(other, NUMERIC_CLASSES):
             return Quantity(other, self)
 
-        if not isinstance(other, Unit):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(other, Unit):
             return NotImplemented
 
         return Unit._multiply(self, other)
@@ -1205,13 +1205,13 @@ class Unit:
         return Unit(prefix, factors, dimension)
 
     def __truediv__(self, other: "Unit") -> "Unit":
-        if not isinstance(other, Unit):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(other, Unit):
             return NotImplemented
 
         return Unit._divide(self, other)
 
     def __pow__(self, power: int) -> "Unit":
-        if not isinstance(power, int):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(power, int):
             return NotImplemented
 
         dimension = self.dimension**power
@@ -1224,7 +1224,7 @@ class Unit:
 
     def root(self, degree: int) -> "Unit":
         """Returns the nth root of this Unit"""
-        if not isinstance(degree, int):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(degree, int):
             raise TypeError(f"degree should be an integer, not {type(degree)}")
 
         if degree == 0:
@@ -1420,8 +1420,8 @@ class Quantity:
         """
         return self.magnitude, str(self.unit)
 
-    __repr__ = formatting.quantity_repr  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
-    __str__ = formatting.quantity_str  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
+    __repr__ = formatting.quantity_repr
+    __str__ = formatting.quantity_str
     __format__ = formatting.quantity_format
     _repr_pretty_ = formatting.quantity_pretty
     _repr_html_ = formatting.mathml(formatting.quantity_mathml)
@@ -1456,20 +1456,20 @@ class Quantity:
             >>> assert Quantity.parse('2 m^2/s') == Quantity.parse('2 m²⋅s⁻¹')
             >>> assert Quantity.parse('2 m^2*s') == Quantity.parse('2 m²⋅s')
         """
-        return cast(Quantity, parser.parse(string, start="quantity"))  # pyright: ignore[reportUnknownMemberType] lark generates _parser without annotations
+        return cast(Quantity, parser.parse(string, start="quantity"))
 
     def __hash__(self) -> int:
         return hash((self.magnitude, self.unit))
 
     def __add__(self, other: "Quantity") -> "Quantity":
-        if isinstance(other, Quantity):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(other, Quantity):
             other = other.in_unit(self.unit)
             return Quantity(_add(self.magnitude, other.magnitude), self.unit)
 
         return NotImplemented
 
     def __sub__(self, other: "Quantity") -> "Quantity":
-        if isinstance(other, Quantity):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(other, Quantity):
             other = other.in_unit(self.unit)
             return Quantity(_sub(self.magnitude, other.magnitude), self.unit)
 
@@ -1484,7 +1484,7 @@ class Quantity:
                 _mul(self.magnitude, other.magnitude), self.unit * other.unit
             )
 
-        if isinstance(other, NUMERIC_CLASSES):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(other, NUMERIC_CLASSES):
             return Quantity(_mul(self.magnitude, other), self.unit)
 
         return NotImplemented
@@ -1500,13 +1500,13 @@ class Quantity:
                 _div(self.magnitude, other.magnitude), self.unit / other.unit
             )
 
-        if isinstance(other, NUMERIC_CLASSES):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(other, NUMERIC_CLASSES):
             return Quantity(_div(self.magnitude, other), self.unit)
 
         return NotImplemented
 
     def __rtruediv__(self, other: Numeric) -> "Quantity":
-        if isinstance(other, NUMERIC_CLASSES):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(other, NUMERIC_CLASSES):
             return Quantity(_div(other, self.magnitude), self.unit)
 
         return NotImplemented
@@ -1652,13 +1652,13 @@ class Logarithm:
         self.symbol = symbol
         return self
 
-    __repr__ = formatting.logarithm_repr  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
-    __str__ = formatting.logarithm_str  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
+    __repr__ = formatting.logarithm_repr
+    __str__ = formatting.logarithm_str
     _repr_pretty_ = formatting.logarithm_pretty
     _repr_html_ = formatting.mathml(formatting.logarithm_mathml)
 
     def __mul__(self, other: Prefix) -> "Logarithm":
-        if isinstance(other, Prefix):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(other, Prefix):
             return Logarithm(self.base, prefix=self.prefix * other)
 
         return NotImplemented
@@ -1755,8 +1755,8 @@ class LogarithmicUnit:
             return 2
         return 1
 
-    __repr__ = formatting.logarithmic_unit_repr  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
-    __str__ = formatting.logarithmic_unit_str  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
+    __repr__ = formatting.logarithmic_unit_repr
+    __str__ = formatting.logarithmic_unit_str
     _repr_pretty_ = formatting.logarithmic_unit_pretty
     _repr_html_ = formatting.mathml(formatting.logarithmic_unit_mathml)
 
@@ -1794,8 +1794,8 @@ class Level:
         self.magnitude = magnitude
         self.unit = unit
 
-    __repr__ = formatting.level_repr  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
-    __str__ = formatting.level_str  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
+    __repr__ = formatting.level_repr
+    __str__ = formatting.level_str
     _repr_pretty_ = formatting.level_pretty
     _repr_html_ = formatting.mathml(formatting.level_mathml)
 
@@ -1810,7 +1810,7 @@ class Level:
         return magnitude * reference
 
     def __add__(self, other: "Level") -> "Level":
-        if isinstance(other, Level):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(other, Level):
             if other.unit != self.unit:
                 return NotImplemented
 
@@ -1831,7 +1831,7 @@ class Level:
         return NotImplemented
 
     def __sub__(self, other: "Level") -> "Level":
-        if isinstance(other, Level):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(other, Level):
             if other.unit != self.unit:
                 return NotImplemented
 
@@ -1852,13 +1852,13 @@ class Level:
         return NotImplemented
 
     def __mul__(self, other: Numeric) -> "Level":
-        if isinstance(other, NUMERIC_CLASSES):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(other, NUMERIC_CLASSES):
             return Level(_add(self.magnitude, other), self.unit)
 
         return NotImplemented
 
     def __truediv__(self, other: Numeric) -> "Level":
-        if isinstance(other, NUMERIC_CLASSES):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if isinstance(other, NUMERIC_CLASSES):
             return Level(_sub(self.magnitude, other), self.unit)
 
         return NotImplemented
@@ -1965,8 +1965,8 @@ class Measurement:
         """The uncertainty, expressed as a percent of the magnitude of the measurand"""
         return float(self.uncertainty_ratio) * 100
 
-    __repr__ = formatting.measurement_repr  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
-    __str__ = formatting.measurement_str  # pyright: ignore[reportAssignmentType] the formatter names its parameter for the type
+    __repr__ = formatting.measurement_repr
+    __str__ = formatting.measurement_str
     __format__ = formatting.measurement_format
     _repr_pretty_ = formatting.measurement_pretty
     _repr_html_ = formatting.mathml(formatting.measurement_mathml)
@@ -2052,7 +2052,7 @@ class Measurement:
         if isinstance(other, Quantity):
             other = Measurement(other, 0)
 
-        if not isinstance(other, Measurement):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(other, Measurement):
             return NotImplemented
 
         measurand = self.measurand + other.measurand
@@ -2065,7 +2065,7 @@ class Measurement:
         if isinstance(other, Quantity):
             other = Measurement(other, 0)
 
-        if not isinstance(other, Measurement):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(other, Measurement):
             return NotImplemented
 
         measurand = self.measurand - other.measurand
@@ -2076,7 +2076,7 @@ class Measurement:
         if isinstance(other, Quantity):
             other = Measurement(other, 0)
 
-        if not isinstance(other, Measurement):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(other, Measurement):
             return NotImplemented
 
         return other - self
@@ -2085,7 +2085,7 @@ class Measurement:
         if isinstance(other, Quantity):
             other = Measurement(other, 0)
 
-        if not isinstance(other, Measurement):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(other, Measurement):
             return NotImplemented
 
         measurand = self.measurand * other.measurand
@@ -2098,7 +2098,7 @@ class Measurement:
         if isinstance(other, Quantity):
             other = Measurement(other, 0)
 
-        if not isinstance(other, Measurement):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(other, Measurement):
             return NotImplemented
 
         measurand = self.measurand / other.measurand
@@ -2128,13 +2128,13 @@ class Measurement:
         if isinstance(other, Quantity):
             other = Measurement(other, 0)
 
-        if not isinstance(other, Measurement):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(other, Measurement):
             return NotImplemented
 
         return other / self
 
     def __pow__(self, exponent: int) -> "Measurement":
-        if not isinstance(exponent, int):  # pyright: ignore[reportUnnecessaryIsInstance] guards callers that do not type-check
+        if not isinstance(exponent, int):
             return NotImplemented
 
         measurand = self.measurand**exponent

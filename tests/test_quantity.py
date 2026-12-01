@@ -46,18 +46,18 @@ def test_equality_only_in_same_dimension() -> None:
 
 def test_addition_only_with_quantities() -> None:
     with pytest.raises(TypeError):
-        (5 * Meter) + 10  # pyright: ignore[reportOperatorIssue, reportUnusedExpression] the test applies the operator to a type it rejects
+        (5 * Meter) + 10  # ty: ignore[unsupported-operator] the test applies the operator to a type it rejects
 
     with pytest.raises(TypeError):
-        10 + (5 * Meter)  # pyright: ignore[reportOperatorIssue, reportUnusedExpression] the test applies the operator to a type it rejects
+        10 + (5 * Meter)  # ty: ignore[unsupported-operator] the test applies the operator to a type it rejects
 
 
 def test_subtraction_only_with_quantities() -> None:
     with pytest.raises(TypeError):
-        (5 * Meter) - 10  # pyright: ignore[reportOperatorIssue, reportUnusedExpression] the test applies the operator to a type it rejects
+        (5 * Meter) - 10  # ty: ignore[unsupported-operator] the test applies the operator to a type it rejects
 
     with pytest.raises(TypeError):
-        10 - (5 * Meter)  # pyright: ignore[reportOperatorIssue, reportUnusedExpression] the test applies the operator to a type it rejects
+        10 - (5 * Meter)  # ty: ignore[unsupported-operator] the test applies the operator to a type it rejects
 
 
 def test_multiplication_by_scalar() -> None:
@@ -81,15 +81,15 @@ def test_roots() -> None:
 
 def test_cannot_multiply_by_random_types() -> None:
     with pytest.raises(TypeError):
-        "hi" * (5 * Meter)  # pyright: ignore[reportOperatorIssue, reportUnusedExpression] the test applies the operator to a type it rejects
+        "hi" * (5 * Meter)  # ty: ignore[unsupported-operator] the test applies the operator to a type it rejects
 
     with pytest.raises(TypeError):
-        (5 * Meter) * "hi"  # pyright: ignore[reportOperatorIssue, reportUnusedExpression] the test applies the operator to a type it rejects
+        (5 * Meter) * "hi"  # ty: ignore[unsupported-operator] the test applies the operator to a type it rejects
 
 
 def test_cannot_divide_by_random_types() -> None:
     with pytest.raises(TypeError):
-        (5 * Meter) / "hi"  # pyright: ignore[reportOperatorIssue, reportUnusedExpression] the test applies the operator to a type it rejects
+        (5 * Meter) / "hi"  # ty: ignore[unsupported-operator] the test applies the operator to a type it rejects
 
 
 def test_negative() -> None:
@@ -190,7 +190,7 @@ def test_repr(quantity: Quantity) -> None:
 
 @given(quantity=quantities())
 def test_repr_roundtrips(quantity: Quantity) -> None:
-    from measured import Dimension, Prefix, Unit  # noqa: F401  # pyright: ignore[reportUnusedImport] eval reads them
+    from measured import Dimension, Prefix, Unit  # noqa: F401
 
     assert eval(repr(quantity)) == quantity
 
