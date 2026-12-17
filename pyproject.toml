@@ -9,7 +9,7 @@ readme = { file = "README.md", content-type = "text/markdown" }
 authors = [{ name = "Chris Guidry", email = "chris@theguidrys.us" }]
 license = "MIT"
 license-files = ["LICENSE.txt"]
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
