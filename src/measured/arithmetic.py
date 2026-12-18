@@ -159,7 +159,12 @@ class _Affine(NamedTuple):
         )
 
     def apply(self, value: Numeric) -> Fraction:
-        return _reading(value) * self.scale + self.offset
+        result = _reading(value)
+        if self.scale.numerator != self.scale.denominator:
+            result *= self.scale
+        if self.offset:
+            result += self.offset
+        return result
 
     def convert(self, value: Numeric) -> Numeric:
         if not _finite(value):
