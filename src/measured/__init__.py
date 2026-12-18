@@ -1122,9 +1122,10 @@ class Quantity:
     def in_unit(self, other: Unit) -> "Quantity":
         """Convert this Quantity into another unit.
 
-        On rational scales, conversions and comparisons use a float's
-        shortest decimal or a simpler fraction that rounds to it, such
-        as one third. Integral and subnormal floats keep their exact value.
+        On rational scales, conversion, comparison, addition and subtraction
+        use a float's shortest decimal or a simpler fraction that rounds to
+        it, such as one third. Integral and subnormal floats keep their exact
+        value. Only the final result rounds to the output type.
         Several readings can round to the same float, so a round trip can
         change the result. Use `Decimal` for an exact decimal input.
         """
@@ -1242,15 +1243,13 @@ class Quantity:
 
     def __add__(self, other: "Quantity") -> "Quantity":
         if isinstance(other, Quantity):
-            other = other.in_unit(self.unit)
-            return Quantity(_add(self.magnitude, other.magnitude), self.unit)
+            return conversions.combine(self, other, subtract=False)
 
         return NotImplemented
 
     def __sub__(self, other: "Quantity") -> "Quantity":
         if isinstance(other, Quantity):
-            other = other.in_unit(self.unit)
-            return Quantity(_sub(self.magnitude, other.magnitude), self.unit)
+            return conversions.combine(self, other, subtract=True)
 
         return NotImplemented
 

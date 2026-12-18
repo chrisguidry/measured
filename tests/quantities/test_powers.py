@@ -27,6 +27,15 @@ def test_root_undoes_power(n: int, unit: Unit, degree: int) -> None:
     assert root.magnitude == pytest.approx(n)
 
 
+@given(n=integers())
+@example(n=2**53 + 1)
+def test_first_root_preserves_every_digit(n: int) -> None:
+    root = (n * Meter).root(1)
+
+    assert isinstance(root.magnitude, int)
+    assert root.magnitude == n
+
+
 @given(n=integers(-(10**6), -1), unit=units(), degree=sampled_from([3, 5, 7]))
 @example(n=-2, unit=Meter, degree=3)
 def test_odd_root_of_a_negative_quantity(n: int, unit: Unit, degree: int) -> None:

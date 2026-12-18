@@ -259,7 +259,7 @@ PSI.equals(6894.757 * Pascal)
 # https://en.wikipedia.org/wiki/Fahrenheit
 
 Rankine = Temperature.unit("Rankine", "R")
-Rankine.equals(5 / 9 * Kelvin)
+conversions.equate(9 * Rankine, 5 * Kelvin)
 
 Fahrenheit = Temperature.scale(+459.67 * Rankine, name="fahrenheit", symbol="°F")
 Fahrenheit.alias(symbol="degF")

@@ -1,4 +1,8 @@
+from decimal import Decimal
+
 import pytest
+from hypothesis import example, given
+from hypothesis.strategies import integers
 
 from measured import Quantity, approximately
 from measured.si import Celsius, Kelvin
@@ -40,3 +44,24 @@ def test_temperature_conversion_scale(
     assert rankine == approximately(kelvin)
     assert rankine == approximately(celsius)
     assert kelvin == approximately(rankine)
+
+
+@given(kelvin=integers(0, 1_000_000))
+@example(kelvin=1)
+def test_temperature_equality_is_transitive(kelvin: int) -> None:
+    a = kelvin * Kelvin
+    b = a.in_unit(Celsius)
+    c = b.in_unit(Fahrenheit)
+
+    assert a == b == c == a
+    assert len({a, b, c}) == len({b, c, a}) == 1
+
+
+def test_freezing_point_agrees_across_offset_scales() -> None:
+    freezing = Decimal("273.15") * Kelvin
+
+    assert freezing == 273.15 * Kelvin == 0 * Celsius == freezing
+    assert freezing.in_unit(Celsius).magnitude == 0
+    assert freezing.in_unit(Fahrenheit).magnitude == 32
+    assert (32 * Fahrenheit).in_unit(Celsius).magnitude == 0
+    assert ((32 * Fahrenheit) - freezing).magnitude == 0

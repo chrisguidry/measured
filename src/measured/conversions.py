@@ -2,8 +2,7 @@ import functools
 from collections import defaultdict, deque
 from decimal import Decimal
 from fractions import Fraction
-from math import gcd, isfinite, isqrt, ulp
-from sys import float_info
+from math import gcd
 from typing import Dict, List, NamedTuple, Tuple
 
 from measured import (
@@ -16,30 +15,36 @@ from measured import (
     _add,
     _div,
     _mul,
+    _sub,
 )
+from measured.arithmetic import _Affine, _finite, _reading
 
 
 class _Scale(NamedTuple):
     numerator: Numeric
     denominator: Numeric
 
-    def __pow__(self, exponent: int) -> "_Scale":
-        if exponent < 0:
-            return _Scale(self.denominator, self.numerator) ** -exponent
-        return _Scale(self.numerator**exponent, self.denominator**exponent)
+    def interval(self, power: int = 1) -> "_Scale":
+        if power < 0:
+            return _Scale(self.denominator, self.numerator).interval(-power)
+        return _Scale(self.numerator**power, self.denominator**power)
+
+    def convert(self, magnitude: Numeric) -> Numeric:
+        return _div(_mul(magnitude, self.numerator), self.denominator)
 
 
-Ratio = _Scale | Fraction
-Offset = Numeric
+Ratio = _Scale | _Affine
 
 _ratios: Dict[Unit, Dict[Unit, Ratio]] = defaultdict(dict)
-_offsets: Dict[Unit, Dict[Unit, Offset]] = defaultdict(dict)
 
 
 def _ratio(numerator: Numeric, denominator: Numeric) -> Ratio:
-    if isinstance(numerator, int) and isinstance(denominator, int):
-        return Fraction(numerator, denominator)
-    return _Scale(numerator, denominator)
+    if isinstance(numerator, float) or isinstance(denominator, float):
+        return _Scale(numerator, denominator)
+    return _Affine(
+        Fraction(numerator) / Fraction(denominator),
+        decimal=isinstance(numerator, Decimal) or isinstance(denominator, Decimal),
+    )
 
 
 def equate(a: Quantity, b: Quantity) -> None:
@@ -54,8 +59,6 @@ def equate(a: Quantity, b: Quantity) -> None:
 
     _ratios[a.unit][b.unit] = _ratio(b.magnitude, a.magnitude)
     _ratios[b.unit][a.unit] = _ratio(a.magnitude, b.magnitude)
-    _offsets[a.unit].pop(b.unit, None)
-    _offsets[b.unit].pop(a.unit, None)
     _clear_cache()
 
 
@@ -66,13 +69,10 @@ def translate(scale: Unit, zero: Quantity) -> None:
         raise ValueError("No need to define conversions for a unit and itself")
 
     degree = zero.unit
-    offset = zero.magnitude
-
-    _ratios[degree][scale] = Fraction(1)
-    _ratios[scale][degree] = Fraction(1)
-
-    _offsets[degree][scale] = -offset
-    _offsets[scale][degree] = +offset
+    offset = _reading(zero.magnitude)
+    decimal = isinstance(zero.magnitude, Decimal)
+    _ratios[degree][scale] = _Affine(offset=-offset, decimal=decimal)
+    _ratios[scale][degree] = _Affine(offset=offset, decimal=decimal)
     _clear_cache()
 
 
@@ -90,111 +90,66 @@ def convert(quantity: Quantity, other_unit: Unit) -> Quantity:
     if quantity.unit is other_unit:
         return Quantity(quantity.magnitude, other_unit)
 
-    if quantity.unit.dimension != other_unit.dimension:
-        raise ConversionNotFound(
-            "No conversion from "
-            f"{quantity.unit} ({quantity.unit.dimension}) to "
-            f"{other_unit} ({other_unit.dimension})"
-        )
-
     magnitude = quantity.magnitude
-    for ratio, offset in _plan_conversion(quantity.unit, other_unit):
-        magnitude = _scale(magnitude, ratio)
-        if offset:
-            magnitude = _add(magnitude, offset)
-
+    for step in _plan_conversion(quantity.unit, other_unit):
+        magnitude = step.convert(magnitude)
     return Quantity(magnitude, other_unit)
+
+
+def _exact(left: Quantity, right: Quantity) -> _Affine | None:
+    path = _plan_conversion(left.unit, right.unit)
+    if (
+        len(path) == 1
+        and isinstance(path[0], _Affine)
+        and _finite(left.magnitude)
+        and _finite(right.magnitude)
+    ):
+        return path[0]
+    return None
+
+
+def combine(left: Quantity, right: Quantity, *, subtract: bool) -> Quantity:
+    """Add or subtract in the left unit, rounding only the final reading."""
+    a, b = left.magnitude, right.magnitude
+    transform = _exact(right, left)
+    if transform is not None:
+        # A converted operand can round to the other operand, losing the
+        # entire difference even when it is representable in the result.
+        x, y = _reading(a), transform.apply(b)
+        magnitude = transform.rounded(x - y if subtract else x + y, a, b)
+    else:
+        converted = right.in_unit(left.unit).magnitude
+        magnitude = _sub(a, converted) if subtract else _add(a, converted)
+    return Quantity(magnitude, left.unit)
 
 
 def comparable(left: Quantity, right: Quantity) -> tuple[Numeric, Numeric]:
     """Express both magnitudes on the same scale in either operand order."""
-    if left.unit.dimension is not right.unit.dimension:
-        raise ConversionNotFound
-
     # Always compare in the earlier unit. Converting a rounded value back
     # through a reciprocal can otherwise make a == b disagree with b == a.
     if left.unit._order < right.unit._order:
         second, first = comparable(right, left)
         return first, second
 
-    path = _plan_conversion(left.unit, right.unit)
-    if not path or (len(path) == 1 and not path[0][1]):
-        ratio = path[0][0] if path else Fraction(1)
-        a, b = left.magnitude, right.magnitude
-        if isinstance(ratio, Fraction) and _finite(a) and _finite(b):
-            n, d = _reading_ratio(a)
-            m, e = _reading_ratio(b)
-            return n * ratio.numerator * e, m * ratio.denominator * d
+    transform = _exact(left, right)
+    if transform is not None:
+        a = transform.apply(left.magnitude)
+        b = _reading(right.magnitude)
+        return a.numerator * b.denominator, b.numerator * a.denominator
 
     return left.in_unit(right.unit).magnitude, right.magnitude
 
 
-def _finite(value: Numeric) -> bool:
-    if isinstance(value, Decimal):
-        return value.is_finite()
-    return isinstance(value, int) or isfinite(value)
-
-
-def _reading_ratio(value: Numeric) -> tuple[int, int]:
-    # Decimal rendering loses relative precision at the subnormal boundary.
-    if (
-        not isinstance(value, float)
-        or value.is_integer()
-        or abs(value) < float_info.min
-    ):
-        return value.as_integer_ratio()
-
-    # Fractions with denominators at most d differ by at least 1/d².
-    # Require another factor of d in decimal precision to distinguish
-    # recurring fractions from coincidental matches to long decimals.
-    reading = Decimal(str(value))
-    decimal = reading.as_integer_ratio()
-    steps = ulp(value).as_integer_ratio()[1]
-    limit = isqrt(steps // 2)
-    # A different fraction is at least 1/(decimal denominator × limit)
-    # away. Skip the search when that exceeds one float step.
-    if decimal[1] * limit >= steps:
-        fraction = Fraction(value).limit_denominator(limit)
-        # An exact binary fraction within the bound needs no inference.
-        # Its shortest decimal can omit digits, as with gigabits in gibibits.
-        precision = 10 ** -int(reading.as_tuple().exponent)
-        if fraction == value or (
-            fraction.denominator**3 <= precision and float(fraction) == value
-        ):
-            return fraction.as_integer_ratio()
-    return decimal
-
-
-def _scale(magnitude: Numeric, ratio: Ratio) -> Numeric:
-    # Apply rational scales before rounding. Either an intermediate
-    # product or the reciprocal alone can exceed the range of a float.
-    if (
-        isinstance(ratio, Fraction)
-        and not isinstance(magnitude, int)
-        and _finite(magnitude)
-    ):
-        n, d = _reading_ratio(magnitude)
-        if isinstance(magnitude, Decimal):
-            return Decimal(n * ratio.numerator) / (d * ratio.denominator)
-        return (n * ratio.numerator) / (d * ratio.denominator)
-
-    numerator = _mul(magnitude, ratio.numerator)
-    denominator = ratio.denominator
-    if isinstance(numerator, int) and isinstance(denominator, int):
-        if numerator % denominator == 0:
-            return numerator // denominator
-        try:
-            return numerator / denominator
-        except OverflowError:
-            return Decimal(numerator) / denominator
-    return _div(numerator, denominator)
-
-
-Path = List[Tuple[Ratio, Offset]]
+Path = List[Ratio]
 
 
 @functools.lru_cache(maxsize=None)
 def _plan_conversion(start: Unit, end: Unit) -> Path:
+    if start.dimension is not end.dimension:
+        raise ConversionNotFound(
+            f"No conversion from {start} ({start.dimension}) to {end} ({end.dimension})"
+        )
+
     source = start._unprefixed()
     target = end._unprefixed()
     path = _find_path(source, target) or _factor_path(source, target)
@@ -202,9 +157,9 @@ def _plan_conversion(start: Unit, end: Unit) -> Path:
     # before applying them, and the target reading afterwards.
     return _combine_ratios(
         [
-            (_ratio(*start.prefix._ratio()), 0),
+            _ratio(*start.prefix._ratio()),
             *path,
-            (_ratio(*end.prefix._ratio()) ** -1, 0),
+            _ratio(*end.prefix._ratio()).interval(-1),
         ]
     )
 
@@ -216,7 +171,7 @@ def _factor_path(start: Unit, end: Unit) -> Path:
     numerator, denominator = quotient.as_ratio()
     direct = _find_path(numerator, denominator)
     if direct:
-        return [(scale, 0) for scale, _ in direct]
+        return [scale.interval() for scale in direct]
 
     path: Path = []
 
@@ -229,7 +184,7 @@ def _factor_path(start: Unit, end: Unit) -> Path:
         definition = _simpler_definition(factor)
         if definition is not None:
             path.extend(
-                (scale**power, 0) for scale, _ in _find_path(factor, definition)
+                scale.interval(power) for scale in _find_path(factor, definition)
             )
             pending.extend((f, p * power) for f, p in definition.factors.items())
         else:
@@ -248,7 +203,7 @@ def _factor_path(start: Unit, end: Unit) -> Path:
                 continue
             count = min(power, -remaining)
             # Factors express intervals. Only whole readings have offsets.
-            path.extend((scale**count, 0) for scale, _ in steps)
+            path.extend(scale.interval(count) for scale in steps)
             powers[target] += count
             power -= count
             if not power:
@@ -261,20 +216,20 @@ def _factor_path(start: Unit, end: Unit) -> Path:
 
 
 def _combine_ratios(path: Path) -> Path:
-    # Keep intermediate values like one twelfth of a foot exact until
-    # the complete ratio can be applied to the original magnitude.
+    # Combine rational steps before applying them to a reading. An
+    # approximate definition still requires floating-point arithmetic.
     combined: Path = []
-    ratio = Fraction(1)
-    for scale, offset in path:
-        if isinstance(scale, Fraction) and not offset:
-            ratio *= scale
+    exact = _Affine()
+    for step in path:
+        if isinstance(step, _Affine):
+            exact = exact.then(step)
         else:
-            if ratio != 1:
-                combined.append((ratio, 0))
-                ratio = Fraction(1)
-            combined.append((scale, offset))
-    if ratio != 1:
-        combined.append((ratio, 0))
+            if exact != _Affine():
+                combined.append(exact)
+                exact = _Affine()
+            combined.append(step)
+    if exact != _Affine() or not combined:
+        combined.append(exact)
     return combined
 
 
@@ -311,7 +266,7 @@ def _simpler_definition(unit: Unit) -> Unit | None:
 @functools.lru_cache(maxsize=None)
 def _find_path(start: Unit, end: Unit) -> Path:
     if start is end:
-        return [(Fraction(1), 0)]
+        return [_Affine()]
 
     path = _search(start, end)
     if path:
@@ -323,20 +278,20 @@ def _find_path(start: Unit, end: Unit) -> Path:
 
     # An unrelated scale may overflow at this power even when the
     # requested conversion is representable.
-    return [(ratio**exponent, 0) for ratio, _ in _search(start, end)]
+    return [ratio.interval(exponent) for ratio in _search(start, end)]
 
 
 def _search(start: Unit, end: Unit) -> Path:
-    # Prefer an exact chain of integer definitions over a rounded shortcut.
+    # Prefer a chain of exact definitions over a rounded shortcut.
     for exact in (True, False):
         queue: deque[Tuple[Unit, Path]] = deque([(start, [])])
         visited = {start}
         while queue:
             current, path = queue.popleft()
             for neighbor, scale in _ratios[current].items():
-                if neighbor in visited or (exact and not isinstance(scale, Fraction)):
+                if neighbor in visited or (exact and not isinstance(scale, _Affine)):
                     continue
-                steps = path + [(scale, _offsets[current].get(neighbor, 0))]
+                steps = path + [scale]
                 if neighbor is end:
                     return steps
                 visited.add(neighbor)

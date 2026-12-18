@@ -1,11 +1,12 @@
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 from hypothesis import given
 from hypothesis.strategies import decimals
 
-from measured import Quantity, approximately
+from measured import Length, Quantity, approximately
 from measured.hypothesis import base_units, quantities
-from measured.si import Ampere, Meter, Ohm, Second, Volt
+from measured.si import Ampere, Meter, Milli, Ohm, Second, Volt
+from measured.us import Foot, Inch
 
 
 def test_simple_conversion() -> None:
@@ -36,6 +37,71 @@ def test_simple_subtraction() -> None:
     distance_one = Decimal("4.68") * Meter
     distance_two = Decimal("3.45") * Meter
     assert distance_one - distance_two == Decimal("1.23") * Meter
+
+
+def test_subtracting_equal_lengths_leaves_no_residue() -> None:
+    meters = Decimal("0.001") * Meter
+    millimeters = 1 * (Milli * Meter)
+
+    assert meters == millimeters
+    assert (meters - millimeters).magnitude == 0
+    assert (millimeters - meters).magnitude == 0
+
+
+def test_decimal_difference_has_the_same_sign_as_the_comparison() -> None:
+    longer = Decimal("0.100000000000000001") * Meter
+    shorter = 100 * (Milli * Meter)
+
+    assert longer > shorter
+    assert (longer - shorter).magnitude == Decimal("1e-18")
+    assert (shorter - longer).magnitude == Decimal("-1e-15")
+
+
+def test_decimal_and_float_arithmetic_uses_the_same_reading_as_comparison() -> None:
+    exact = Decimal("0.1") * Meter
+    rounded = 0.1 * Meter
+
+    assert exact == rounded
+    assert (exact - rounded).magnitude == 0
+    assert (rounded + exact).magnitude == Decimal("0.2")
+
+
+def test_decimal_scaling_uses_the_reading_of_the_float_factor() -> None:
+    length = Decimal("3") * Meter
+
+    assert (length * 0.1).magnitude == Decimal("0.3")
+    assert (length * (1 / 3)).magnitude == Decimal(1)
+    assert (length / 0.1).magnitude == Decimal(30)
+    assert (length / (1 / 3)).magnitude == Decimal(9)
+
+
+def test_decimal_definition_retains_all_digits_through_cancellation() -> None:
+    stride = Length.unit("decimal stride", "decimal-stride")
+    stride.equals(Decimal("1.00000000000000000001") * Meter)
+
+    with localcontext() as context:
+        context.prec = 4
+        assert 1 * stride > 1 * Meter
+        assert (1 * stride - 1 * Meter).magnitude == Decimal("1e-20")
+        assert (1 * Meter - 1 * stride).magnitude == Decimal("-1e-20")
+
+
+def test_infinite_decimal_distances_stay_infinite_after_addition() -> None:
+    infinite = Decimal("Infinity") * Meter
+
+    assert (infinite + 1 * Foot).magnitude == Decimal("Infinity")
+    assert (1 * Foot - infinite).magnitude == Decimal("-Infinity")
+
+
+def test_repeating_fraction_rounds_after_subtraction() -> None:
+    with localcontext() as context:
+        context.prec = 4
+        shorter = Decimal("0.08333") * Foot
+        longer = 1 * Inch
+
+        assert shorter < longer
+        assert (shorter - longer).magnitude == Decimal("-0.000003333")
+        assert (longer - shorter).magnitude == Decimal("0.00004")
 
 
 def test_exponentation() -> None:
