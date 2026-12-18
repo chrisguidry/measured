@@ -308,11 +308,6 @@ def test_registered_conversion_between_areas_in_a_rate(
     assert (1 * large / Second).in_unit(small / Second).magnitude == 9
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ConversionNotFound,
-    reason="Raising both areas to a power loses their registered conversion",
-)
 @given(power=integers(2, 5))
 @example(power=2)
 def test_powers_of_a_registered_area_ratio(
@@ -320,13 +315,85 @@ def test_powers_of_a_registered_area_ratio(
 ) -> None:
     large, small = independent_squares
     assert (1 * large**power).in_unit(small**power).magnitude == 9**power
+    assert (9**power * large**-power).in_unit(small**-power).magnitude == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ConversionNotFound,
-    reason="Changing the time unit loses the registered conversion between areas",
-)
+def test_registered_area_ratio_does_not_imply_a_length_conversion(
+    independent_squares: tuple[Unit, Unit],
+) -> None:
+    large, small = independent_squares
+    with pytest.raises(ConversionNotFound):
+        (1 * large.root(2)).in_unit(small.root(2))
+
+
+def test_partial_area_conversion_cannot_account_for_an_extra_edge(
+    independent_squares: tuple[Unit, Unit],
+) -> None:
+    large, small = independent_squares
+    with pytest.raises(ConversionNotFound):
+        (1 * large.root(2) ** 3).in_unit(small.root(2) ** 3)
+
+
+@pytest.fixture(scope="module")
+def squared_and_cubed_edges() -> tuple[Unit, Unit]:
+    outer = Length.unit("outer edge", "outer-edge")
+    inner = Length.unit("inner edge", "inner-edge")
+    (outer**2).equals(9 * inner**2)
+    (outer**3).equals(27 * inner**3)
+    return outer, inner
+
+
+@given(power=integers(2, 30))
+@example(power=5)
+@example(power=7)
+def test_powers_combine_registered_squares_and_cubes(
+    squared_and_cubed_edges: tuple[Unit, Unit], power: int
+) -> None:
+    outer, inner = squared_and_cubed_edges
+    assert (1 * outer**power).in_unit(inner**power).magnitude == 3**power
+
+
+def test_squares_and_cubes_do_not_define_individual_edges(
+    squared_and_cubed_edges: tuple[Unit, Unit],
+) -> None:
+    outer, inner = squared_and_cubed_edges
+    with pytest.raises(ConversionNotFound):
+        (1 * outer).in_unit(inner)
+
+
+def test_registered_cubes_and_fourth_powers_cannot_cover_a_fifth_power() -> None:
+    inner = Length.unit("inner radius", "inner-radius")
+    outer = Length.unit("outer radius", "outer-radius")
+    (outer**3).equals(8 * inner**3)
+    (outer**4).equals(16 * inner**4)
+
+    with pytest.raises(ConversionNotFound):
+        (1 * outer**5).in_unit(inner**5)
+
+
+def test_shared_edges_can_be_needed_for_another_registered_product() -> None:
+    a = Length.unit("edge a", "edge-a")
+    b = Length.unit("edge b", "edge-b")
+    x = Length.unit("edge x", "edge-x")
+    y = Length.unit("edge y", "edge-y")
+    (a**2).equals(4 * b**2)
+    (a * x).equals(6 * b * y)
+
+    product = 1 * a**20 * x**14
+    assert product.in_unit(b**20 * y**14).magnitude == 4**3 * 6**14
+
+
+def test_independent_area_ratios_combine(
+    independent_squares: tuple[Unit, Unit],
+) -> None:
+    large, small = independent_squares
+    tile = Length.unit("tile side", "tile-side") ** 2
+    panel = Length.unit("panel side", "panel-side") ** 2
+    panel.equals(4 * tile)
+
+    assert (1 * large * panel).in_unit(small * tile).magnitude == 36
+
+
 @given(n=integers(1, 10**50), power=integers(1, 3))
 @example(n=1, power=1)
 def test_registered_area_ratio_combines_with_a_time_conversion(
@@ -363,17 +430,13 @@ def test_millimeter_definition_preserves_decimal_counts(
     assert (Decimal(n) * millimeter_alias).in_unit(Milli * Meter).magnitude == n
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Defining a unit as one millimeter rounds the ratio through float meters",
-)
 @given(n=integers(1, 1_000_000))
 @example(n=9)
 def test_defining_a_unit_by_a_submultiple_preserves_counts(
     millimeter_alias: Unit, n: int
 ) -> None:
     assert (n * millimeter_alias).in_unit(Milli * Meter).magnitude == n
+    assert (n * (Milli * Meter)).in_unit(millimeter_alias).magnitude == n
 
 
 @given(n=integers(-(10**50), 10**50), power=integers(-4, 4))

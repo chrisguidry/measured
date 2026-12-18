@@ -47,6 +47,22 @@ def _ratio(numerator: Numeric, denominator: Numeric) -> Ratio:
     )
 
 
+def _prefix_size(unit: Unit) -> Fraction:
+    numerator, denominator = unit.prefix._ratio()
+    return _reading(numerator) / _reading(denominator)
+
+
+def _definition(a: Quantity, b: Quantity) -> Ratio:
+    ratio = _ratio(b.magnitude, a.magnitude)
+    if isinstance(ratio, _Scale):
+        return _Scale(b.unprefixed().magnitude, a.unprefixed().magnitude)
+
+    # Converting 1 mm to meters as a reading would round the definition
+    # to a float before any quantity uses it.
+    scale = ratio.scale * _prefix_size(b.unit) / _prefix_size(a.unit)
+    return _Affine(scale, decimal=ratio.decimal)
+
+
 def equate(a: Quantity, b: Quantity) -> None:
     """Defines a conversion between one Unit and another, expressed as a ratio
     between the two."""
@@ -54,11 +70,10 @@ def equate(a: Quantity, b: Quantity) -> None:
     if a.unit == b.unit and a.unit is not One:
         raise ValueError("No need to define conversions for a unit and itself")
 
-    a = a.unprefixed()
-    b = b.unprefixed()
-
-    _ratios[a.unit][b.unit] = _ratio(b.magnitude, a.magnitude)
-    _ratios[b.unit][a.unit] = _ratio(a.magnitude, b.magnitude)
+    source, target = a.unit._unprefixed(), b.unit._unprefixed()
+    forward = _definition(a, b)
+    _ratios[target][source] = forward.interval(-1)
+    _ratios[source][target] = forward
     _clear_cache()
 
 
@@ -68,11 +83,16 @@ def translate(scale: Unit, zero: Quantity) -> None:
     if scale == zero.unit:
         raise ValueError("No need to define conversions for a unit and itself")
 
-    degree = zero.unit
-    offset = _reading(zero.magnitude)
+    # One step on the new scale is one degree in the unit of the zero
+    # point. The graph stores both readings in unprefixed units.
+    degree = zero.unit._unprefixed()
+    size = _prefix_size(zero.unit)
+    step = size / _prefix_size(scale)
+    offset = _reading(zero.magnitude) * size
     decimal = isinstance(zero.magnitude, Decimal)
-    _ratios[degree][scale] = _Affine(offset=-offset, decimal=decimal)
-    _ratios[scale][degree] = _Affine(offset=offset, decimal=decimal)
+    scale = scale._unprefixed()
+    _ratios[degree][scale] = _Affine(1 / step, -offset / step, decimal)
+    _ratios[scale][degree] = _Affine(step, offset, decimal)
     _clear_cache()
 
 
@@ -228,8 +248,64 @@ def _factor_path(start: Unit, end: Unit) -> Path:
         powers[source] = power
 
     if any(powers.values()):
-        raise ConversionNotFound(f"No conversion from {start} to {end}")
+        compound = _compound_path(powers)
+        if compound is None:
+            raise ConversionNotFound(f"No conversion from {start} to {end}")
+        path.extend(compound)
     return path
+
+
+def _compound_path(powers: Dict[Unit, int]) -> Path | None:
+    # A conversion registered for a product only applies to whole copies
+    # of that product. A ratio of squares says nothing about single edges.
+    candidates = [
+        unit
+        for unit, edges in _ratios.items()
+        if edges and unit.factors.keys() <= powers.keys()
+    ]
+    matches: dict[Unit, Path] = {}
+    for source in candidates:
+        for target in candidates:
+            if source is target or source.dimension is not target.dimension:
+                continue
+            ratio = source / target
+            if _copies(powers, ratio) > 0 and (steps := _search(source, target)):
+                matches[ratio] = steps
+    return _match_products(powers, matches)
+
+
+def _copies(powers: Dict[Unit, int], ratio: Unit) -> int:
+    return min(powers.get(f, 0) // p for f, p in ratio.factors.items())
+
+
+def _match_products(powers: Dict[Unit, int], matches: dict[Unit, Path]) -> Path | None:
+    if not any(powers.values()):
+        return []
+
+    available = {r: path for r, path in matches.items() if _copies(powers, r) > 0}
+    options = {
+        f: [r for r in available if f in r.factors] for f, p in powers.items() if p
+    }
+    for f, ratios in options.items():
+        if not ratios or powers[f] % gcd(*(r.factors[f] for r in ratios)):
+            return None
+
+    # Reserve scarce factors first. If only one product contains this
+    # factor, it must cover the entire power. Otherwise seven edges may
+    # need two squares and a cube instead of three squares.
+    factor = min(options, key=lambda f: len(options[f]))
+    for ratio in options[factor]:
+        steps = available.pop(ratio)
+        maximum = _copies(powers, ratio)
+        minimum = 1 if any(factor in r.factors for r in available) else maximum
+        for count in range(maximum, minimum - 1, -1):
+            remainder = powers.copy()
+            for f, p in ratio.factors.items():
+                remainder[f] -= count * p
+            tail = _match_products(remainder, available)
+            if tail is not None:
+                return [scale.interval(count) for scale in steps] + tail
+    return None
 
 
 def _combine_ratios(path: Path) -> Path:
