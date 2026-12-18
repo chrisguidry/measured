@@ -6,7 +6,7 @@ from hypothesis.strategies import integers
 
 from measured import Quantity, Unit, conversions
 from measured.hypothesis import base_units
-from measured.si import Hertz, Meter, Minute, Second
+from measured.si import Hertz, Meter, Milli, Minute, Second
 from measured.us import Foot, Inch
 
 
@@ -93,7 +93,7 @@ def test_addition_requires_same_dimension() -> None:
 @pytest.mark.parametrize(
     "a, b, c",
     [
-        (1 * Meter, 2 * Foot, 0.39039999999999997 * Meter),
+        (1 * Meter, 2 * Foot, 0.3904 * Meter),
         (1 * Meter, 2 * Inch, 0.9492 * Meter),
         (2 * Meter / Second, 30 * Foot / Minute, 1.8476 * Meter / Second),
     ],
@@ -123,6 +123,18 @@ def test_adding_one_to_a_large_integer(n: int, unit: Unit) -> None:
 @example(n=2**53 + 2, unit=Meter)
 def test_subtracting_one_from_a_large_integer(n: int, unit: Unit) -> None:
     assert (n * unit - 1 * unit).magnitude == n - 1
+
+
+@given(n=integers(-(10**100), 10**100))
+@example(n=2**45)
+def test_cancelling_large_lengths_retains_the_last_millimeter(n: int) -> None:
+    longer = n * Meter
+    shorter = (1000 * n - 1) * (Milli * Meter)
+
+    assert longer > shorter
+    assert (longer - shorter).magnitude == 0.001
+    assert (shorter - longer).magnitude == -1
+    assert (longer + -shorter).magnitude == 0.001
 
 
 @given(seconds=integers(-1_000_000, 1_000_000), minutes=integers(-1_000_000, 1_000_000))

@@ -1,10 +1,28 @@
 """Scalar arithmetic for quantity magnitudes and unit scales."""
 
 from decimal import Decimal
-from typing import Union
+from fractions import Fraction
+from math import isfinite, isqrt, ulp
+from sys import float_info
+from typing import NamedTuple, Union
 
 NUMERIC_CLASSES = (int, float, Decimal)
 Numeric = Union[int, float, Decimal]
+
+
+def _mixed_readings(left: Numeric, right: Numeric) -> bool:
+    return (
+        (
+            (isinstance(left, Decimal) and isinstance(right, float))
+            or (isinstance(left, float) and isinstance(right, Decimal))
+        )
+        and _finite(left)
+        and _finite(right)
+    )
+
+
+def _decimal(value: Fraction) -> Decimal:
+    return Decimal(value.numerator) / value.denominator
 
 
 def _add(left: Numeric, right: Numeric) -> Numeric:
@@ -20,12 +38,16 @@ def _sub(left: Numeric, right: Numeric) -> Numeric:
 
 
 def _mul(left: Numeric, right: Numeric) -> Numeric:
+    if _mixed_readings(left, right):
+        return _decimal(_reading(left) * _reading(right))
     if isinstance(left, Decimal) or isinstance(right, Decimal):
         return Decimal(left) * Decimal(right)
     return left * right
 
 
 def _div(left: Numeric, right: Numeric) -> Numeric:
+    if right and _mixed_readings(left, right):
+        return _decimal(_reading(left) / _reading(right))
     if isinstance(left, Decimal) or isinstance(right, Decimal):
         return Decimal(left) / Decimal(right)
     return left / right
@@ -38,6 +60,9 @@ def _pow(base: Numeric, exponent: Numeric) -> Numeric:
 
 
 def _root(value: Numeric, degree: int) -> Numeric:
+    if degree == 1:
+        return value
+
     if value < 0:
         if degree % 2 == 0:
             raise ValueError("A negative magnitude has no real even root")
@@ -46,3 +71,75 @@ def _root(value: Numeric, degree: int) -> Numeric:
     if isinstance(value, Decimal):
         return value ** (Decimal(1) / degree)
     return value ** (1 / degree)
+
+
+def _finite(value: Numeric) -> bool:
+    if isinstance(value, Decimal):
+        return value.is_finite()
+    return isinstance(value, int) or isfinite(value)
+
+
+def _reading(value: Numeric) -> Fraction:
+    # Decimal rendering loses relative precision at the subnormal boundary.
+    if (
+        not isinstance(value, float)
+        or value.is_integer()
+        or abs(value) < float_info.min
+    ):
+        return Fraction(value)
+
+    # Fractions with denominators at most d differ by at least 1/d².
+    # Require another factor of d in decimal precision to distinguish
+    # recurring fractions from coincidental matches to long decimals.
+    reading = Decimal(str(value))
+    decimal = Fraction(reading)
+    steps = ulp(value).as_integer_ratio()[1]
+    limit = isqrt(steps // 2)
+    # A different fraction is at least 1/(decimal denominator × limit)
+    # away. Skip the search when that exceeds one float step.
+    if decimal.denominator * limit >= steps:
+        fraction = Fraction(value).limit_denominator(limit)
+        # An exact binary fraction within the bound needs no inference.
+        # Its shortest decimal can omit digits, as with gigabits in gibibits.
+        precision = 10 ** -int(reading.as_tuple().exponent)
+        if fraction == value or (
+            fraction.denominator**3 <= precision and float(fraction) == value
+        ):
+            return fraction
+    return decimal
+
+
+class _Affine(NamedTuple):
+    scale: Fraction = Fraction(1)
+    offset: Fraction = Fraction(0)
+    decimal: bool = False
+
+    def interval(self, power: int = 1) -> "_Affine":
+        # A rate or product measures steps along the scale. Only a reading
+        # of the whole unit refers to its zero point.
+        return _Affine(self.scale**power, decimal=self.decimal)
+
+    def then(self, other: "_Affine") -> "_Affine":
+        return _Affine(
+            self.scale * other.scale,
+            self.offset * other.scale + other.offset,
+            self.decimal or other.decimal,
+        )
+
+    def apply(self, value: Numeric) -> Fraction:
+        return _reading(value) * self.scale + self.offset
+
+    def convert(self, value: Numeric) -> Numeric:
+        if not _finite(value):
+            return _mul(value, self.scale.numerator)
+        return self.rounded(self.apply(value), value)
+
+    def rounded(self, result: Fraction, *inputs: Numeric) -> Numeric:
+        if self.decimal or any(isinstance(x, Decimal) for x in inputs):
+            return _decimal(result)
+        if result.denominator == 1 and all(isinstance(x, int) for x in inputs):
+            return result.numerator
+        try:
+            return float(result)
+        except OverflowError:
+            return _decimal(result)
