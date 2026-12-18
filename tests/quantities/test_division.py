@@ -54,11 +54,6 @@ def test_division_of_exact_powers_of_two(
     assert (distance / duration).magnitude == ldexp(1, distance_power - duration_power)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=OverflowError,
-    reason="Python converts the integer dividend to float before dividing by a float",
-)
 @given(exponent=integers(1024, 1535))
 @example(exponent=1024)
 def test_division_when_only_the_quotient_fits_in_a_float(exponent: int) -> None:
@@ -66,3 +61,12 @@ def test_division_when_only_the_quotient_fits_in_a_float(exponent: int) -> None:
     duration = 2.0**512 * Second
 
     assert (distance / duration).magnitude == ldexp(1, exponent - 512)
+
+
+@given(exponent=integers(1024, 1586))
+@example(exponent=1586)
+def test_division_by_an_integer_too_large_for_a_float(exponent: int) -> None:
+    distance = 2.0**512 * Meter
+    duration = 2**exponent * Second
+
+    assert (distance / duration).magnitude == ldexp(1, 512 - exponent)
