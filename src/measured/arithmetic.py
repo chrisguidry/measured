@@ -130,14 +130,17 @@ def _reading(value: Numeric) -> Fraction:
     # A different fraction is at least 1/(decimal denominator × limit)
     # away. Skip the search when that exceeds one float step.
     if decimal.denominator * limit >= steps:
-        fraction = Fraction(value).limit_denominator(limit)
         # An exact binary fraction within the bound needs no inference.
         # Its shortest decimal can omit digits, as with gigabits in gibibits.
-        precision = 10 ** -int(reading.as_tuple().exponent)
-        if fraction == value or (
-            fraction.denominator**3 <= precision and float(fraction) == value
-        ):
-            return fraction
+        binary = Fraction(value)
+        if binary.denominator <= limit:
+            return binary
+
+        fraction = binary.limit_denominator(limit)
+        if float(fraction) == value:
+            precision = 10 ** -int(reading.as_tuple().exponent)
+            if fraction.denominator**3 <= precision:
+                return fraction
     return decimal
 
 
