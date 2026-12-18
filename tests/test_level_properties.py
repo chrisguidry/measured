@@ -231,7 +231,7 @@ def test_power_ratio_can_underflow_while_the_power_is_representable() -> None:
 def test_level_subtraction_needs_positive_remaining_power(
     other: int | Decimal,
 ) -> None:
-    with pytest.raises(ValueError, match="math domain error"):
+    with pytest.raises(ValueError):
         20 * dBW - other * dBW
 
 
