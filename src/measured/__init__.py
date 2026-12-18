@@ -809,6 +809,8 @@ class Unit:
     @classmethod
     def __from_json__(cls, json_object: Dict[str, Any]) -> "Unit":
         if not json_object["factors"]:
+            if json_object["name"] is None:
+                return cls._by_symbol[json_object["symbol"]]
             return cls._by_name[json_object["name"]]
 
         # JSON object hooks decode nested values before their parents. Pydantic
@@ -821,6 +823,8 @@ class Unit:
         for factor, power in json_object["factors"]:
             if isinstance(factor, dict):
                 factor = cls.__from_json__(factor)
+            elif isinstance(factor, str):
+                factor = cls.named(factor)
             unit *= factor**power
         return prefix * unit
 
@@ -1138,18 +1142,36 @@ class Quantity:
         magnitude: Union[Numeric, str] = self.magnitude
         if isinstance(magnitude, Decimal):
             magnitude = str(magnitude)
-        return {
+        unit = self.unit
+        encoded = unit._quantity_json_unit()
+        payload: Dict[str, Any] = {
             "__measured__": "Quantity",
             "magnitude": magnitude,
-            "unit": self.unit._quantity_json_unit(),
+            "unit": encoded,
         }
+
+        # A reader can have a registered symbol where the writer inferred a
+        # prefix. For example, US units give "hh" (hectohour) the meaning hand.
+        if (
+            isinstance(encoded, str)
+            and unit.prefix is not IdentityPrefix
+            and not unit.symbol
+        ):
+            payload["unit_definition"] = {
+                "prefix": {"powers": unit.prefix._powers},
+                "factors": [
+                    (factor.name or factor.__json__(), power)
+                    for factor, power in unit.factors.items()
+                ],
+            }
+        return payload
 
     @classmethod
     def __from_json__(cls, json_object: Dict[str, Any]) -> "Quantity":
         magnitude = json_object["magnitude"]
         if isinstance(magnitude, str):
             magnitude = Decimal(magnitude)
-        unit = json_object["unit"]
+        unit = json_object.get("unit_definition", json_object["unit"])
         if isinstance(unit, dict):
             unit = Unit.__from_json__(unit)
         return Quantity(magnitude, unit)
