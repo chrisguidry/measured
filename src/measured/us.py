@@ -50,15 +50,12 @@ from . import (
     avoirdupois,
     conversions,
 )
-from .physics import gₙ
 from .si import (
     Gram,
     Hour,
     Kelvin,
     Kilo,
     Meter,
-    Newton,
-    Pascal,
     Second,
 )
 
@@ -243,16 +240,14 @@ Ton.equals(20 * Hundredweight)
 Ton.equals(907.18474 * Kilo * Gram)
 
 GForce = Acceleration.unit("g-force", "g-force")
-GForce.equals(gₙ)
-GForce.equals(32.17405 * Foot / Second**2)
+# The exact standard gravity keeps compound conversions through pound-force
+# consistent with the same acceleration expressed in feet per second squared.
+conversions.equate(100_000 * GForce, 980_665 * Meter / Second**2)
 
 PoundForce = Force.unit("pound-force", "lbf")
-PoundForce.equals(1 * Pound * gₙ)
 PoundForce.equals(1 * Pound * GForce)
-PoundForce.equals(4.4482216152605 * Newton)
 
 PSI = Unit.derive(PoundForce / Inch**2, "pounds per square inch", "psi")
-PSI.equals(6894.757 * Pascal)
 
 # Temperature
 # https://en.wikipedia.org/wiki/Rankine_scale

@@ -1,6 +1,8 @@
-from measured import Acceleration, Force, Pressure, approximately
+import pytest
+
+from measured import Acceleration, Force, Pressure, Unit, approximately
 from measured.physics import gₙ
-from measured.si import Kilo, Newton, Pascal, Second
+from measured.si import Kilo, Mole, Newton, Pascal, Second
 from measured.us import PSI, Foot, GForce, Pound, PoundForce
 
 
@@ -27,3 +29,13 @@ def test_psi() -> None:
     assert PSI.dimension is Pressure
     assert 1 * PSI == approximately(6894.757 * Pascal, 5e-8)
     assert 1 * PSI == approximately(6.894757 * Kilo * Pascal, 5e-8)
+
+
+@pytest.mark.parametrize(
+    "source, target",
+    [(GForce, Foot / Second**2), (PoundForce, Newton), (Pascal, PSI)],
+)
+def test_conversion_is_unchanged_by_a_common_factor(source: Unit, target: Unit) -> None:
+    direct = (1 * source).in_unit(target)
+    compound = (1 * source * Mole).in_unit(target * Mole)
+    assert direct.magnitude == compound.magnitude

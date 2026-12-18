@@ -260,7 +260,8 @@ def test_failing_to_collapse_dimensions() -> None:
 
 def test_replacing_multiple_factors() -> None:
     left = 1 * PoundForce * PoundForce
-    right = (1 * Pound * gₙ) * (1 * Pound * gₙ)
+    # Squaring the float reading of standard gravity rounds the last digit.
+    right = (Decimal(1) * Pound * gₙ) ** 2
 
     # These comparisons require replacing the PoundForce unit multiple times
     assert left == right
