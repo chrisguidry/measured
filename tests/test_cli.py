@@ -41,6 +41,21 @@ def test_can_print_conversions() -> None:
     assert re.findall(r"0\.3048\s+meter", output)
 
 
+@pytest.mark.parametrize(
+    "symbol, equivalent",
+    [
+        ("Pa", "pounds per square inch"),
+        ("psi", "pascal"),
+        ("lbf", "newton"),
+        ("N", "pound-force"),
+        ("N", "lb.⋅g-force"),
+    ],
+)
+def test_prints_each_equivalent_once(symbol: str, equivalent: str) -> None:
+    output = run(f"measured 1 {symbol}")
+    assert output.count(f" {equivalent}\n") == 1
+
+
 def test_can_print_conversions_for_cubic_yards() -> None:
     output = run("measured 1 yard^3")
     assert re.search(r"764\.554857984\s+liter", output)
