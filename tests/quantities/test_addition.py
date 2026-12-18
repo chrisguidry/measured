@@ -1,8 +1,11 @@
 # https://en.wikipedia.org/wiki/Abelian_group
 
 import pytest
+from hypothesis import example, given
+from hypothesis.strategies import integers
 
-from measured import Quantity, conversions
+from measured import Quantity, Unit, conversions
+from measured.hypothesis import base_units
 from measured.si import Hertz, Meter, Minute, Second
 from measured.us import Foot, Inch
 
@@ -102,3 +105,41 @@ def test_subtraction_of_different_units(a: Quantity, b: Quantity, c: Quantity) -
 def test_subtraction_requires_same_dimension() -> None:
     with pytest.raises(conversions.ConversionNotFound):
         _ = (1 * Meter) - (1 * Second)
+
+
+@given(a=integers(-(2**52), 2**52), b=integers(-(2**52), 2**52), unit=base_units())
+def test_integer_arithmetic_in_the_same_unit(a: int, b: int, unit: Unit) -> None:
+    assert (a * unit + b * unit).magnitude == a + b
+    assert (a * unit - b * unit).magnitude == a - b
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="Adding quantities in the same unit rounds integer sums above 2**53",
+)
+@given(n=integers(2**53, 2**63), unit=base_units())
+@example(n=2**53, unit=Meter)
+def test_adding_one_to_a_large_integer(n: int, unit: Unit) -> None:
+    assert (n * unit + 1 * unit).magnitude == n + 1
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="Subtracting quantities in the same unit rounds integer differences above 2**53",
+)
+@given(n=integers(2**53, 2**63), unit=base_units())
+@example(n=2**53 + 2, unit=Meter)
+def test_subtracting_one_from_a_large_integer(n: int, unit: Unit) -> None:
+    assert (n * unit - 1 * unit).magnitude == n - 1
+
+
+@given(seconds=integers(-1_000_000, 1_000_000), minutes=integers(-1_000_000, 1_000_000))
+def test_arithmetic_keeps_the_left_unit(seconds: int, minutes: int) -> None:
+    total = seconds * Second + minutes * Minute
+    difference = seconds * Second - minutes * Minute
+    assert total.unit is Second
+    assert total.magnitude == seconds + 60 * minutes
+    assert difference.unit is Second
+    assert difference.magnitude == seconds - 60 * minutes

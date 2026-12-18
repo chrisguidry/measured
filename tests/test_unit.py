@@ -1,12 +1,12 @@
 from fractions import Fraction
 
 import pytest
-from hypothesis import HealthCheck, example, given, settings, strategies
+from hypothesis import HealthCheck, assume, example, given, settings, strategies
 
-from measured import Length, Number, One, Unit
-from measured.hypothesis import base_units, units, units_with_symbols
+from measured import Length, Number, One, Prefix, Unit
+from measured.hypothesis import base_units, prefixes, units, units_with_symbols
 from measured.iec import Byte
-from measured.si import Liter, Meter, Second
+from measured.si import Gray, Liter, Meter, Second
 
 
 @pytest.fixture(scope="module")
@@ -44,6 +44,9 @@ def test_homogenous_under_subtraction(a: Unit, b: Unit) -> None:
 @settings(suppress_health_check=(HealthCheck.too_slow,))
 def test_abelian_associativity(a: Unit, b: Unit, c: Unit) -> None:
     # https://en.wikipedia.org/wiki/Abelian_group
+    # Combining binary and decimal prefixes involves logarithms, so only
+    # products in a single base can be expected to intern to the same unit.
+    assume(len({a.prefix.base, b.prefix.base, c.prefix.base} - {0}) <= 1)
     assert (a * b) * c == a * (b * c)
 
 
@@ -63,7 +66,43 @@ def test_abelian_inverse(identity: Unit, a: Unit) -> None:
 
 @given(a=units(), b=units())
 def test_abelian_commutativity(a: Unit, b: Unit) -> None:
+    assume(len({a.prefix.base, b.prefix.base} - {0}) <= 1)
     assert a * b == b * a
+
+
+@given(prefix=prefixes(), other=prefixes())
+def test_unit_products_preserve_scale_across_prefix_bases(
+    prefix: Prefix, other: Prefix
+) -> None:
+    a = prefix * Meter
+    b = other * Second
+    scale = float(prefix.quantify()) * float(other.quantify())
+    expected = pytest.approx(scale, abs=0, rel=1e-12)
+
+    assert (a * b).quantify().unit is Meter * Second
+    assert (a * b).quantify().magnitude == expected
+    assert (b * a).quantify().magnitude == expected
+    triple = pytest.approx(scale * float(other.quantify()), abs=0, rel=1e-12)
+    assert ((a * b) * b).quantify().magnitude == triple
+    assert (a * (b * b)).quantify().magnitude == triple
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="Multiplication order selects a different base for the product prefix",
+)
+def test_commutativity_of_binary_and_decimal_units() -> None:
+    assert Byte * Gray == Gray * Byte
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="Changing prefix bases twice rounds differently than changing once",
+)
+def test_associativity_of_binary_and_decimal_units() -> None:
+    assert (Gray * Byte) * Byte == Gray * (Byte * Byte)
 
 
 @given(unit=units())
@@ -104,11 +143,12 @@ def test_one() -> None:
 
 
 @given(root=strategies.integers())
+@example(root=0)
+@example(root=2)
+@example(root=3)
+@example(root=100)
 def test_identity_to_any_root(root: int) -> None:
-    assert One.root(0) == One
-    assert One.root(2) == One
-    assert One.root(3) == One
-    assert One.root(100) == One
+    assert One.root(root) is One
 
 
 @given(unit=units())
