@@ -5,8 +5,7 @@ from hypothesis import example, given
 from hypothesis.strategies import integers
 
 from measured import Quantity, Temperature, Unit, approximately
-from measured.conversions import ConversionNotFound
-from measured.si import Celsius, Kelvin, Milli
+from measured.si import Celsius, Kelvin, Milli, Minute
 from measured.us import Fahrenheit, Rankine
 
 
@@ -83,29 +82,34 @@ def test_cancelling_temperatures_retains_millidegrees(n: int, delta: int) -> Non
     scope="module",
     params=[
         pytest.param((Decimal("273.15"), Kelvin), id="K"),
-        pytest.param(
-            (273150, Milli * Kelvin),
-            id="mK",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=ConversionNotFound,
-                reason="A scale defined relative to millikelvin has no path back to kelvin",
-            ),
-        ),
+        pytest.param((273150, Milli * Kelvin), id="mK"),
     ],
 )
-def freezing_scale(request: pytest.FixtureRequest) -> Unit:
+def freezing_scale(request: pytest.FixtureRequest) -> tuple[Unit, Quantity]:
     magnitude, unit = request.param
-    return Temperature.scale(
-        magnitude * unit, f"freezing scale in {unit}", f"test-freeze-{unit}"
-    )
+    zero = magnitude * unit
+    scale = Temperature.scale(zero, f"freezing scale in {unit}", f"test-freeze-{unit}")
+    return scale, zero
 
 
 @pytest.mark.parametrize(
     "freezing", [273150 * (Milli * Kelvin), 0 * Celsius, 32 * Fahrenheit], ids=str
 )
 def test_scale_converts_its_zero_point_in_both_directions(
-    freezing_scale: Unit, freezing: Quantity
+    freezing_scale: tuple[Unit, Quantity], freezing: Quantity
 ) -> None:
-    assert (0 * freezing_scale).in_unit(freezing.unit).magnitude == freezing.magnitude
-    assert freezing.in_unit(freezing_scale).magnitude == 0
+    scale, _ = freezing_scale
+    assert (0 * scale).in_unit(freezing.unit).magnitude == freezing.magnitude
+    assert freezing.in_unit(scale).magnitude == 0
+
+
+@given(steps=integers(-200, 10**6))
+@example(steps=1)
+def test_scale_steps_keep_the_unit_of_the_zero_point(
+    freezing_scale: tuple[Unit, Quantity], steps: int
+) -> None:
+    scale, zero = freezing_scale
+    reading = (zero.magnitude + steps) * zero.unit
+    assert (steps * scale).in_unit(zero.unit).magnitude == reading.magnitude
+    assert reading.in_unit(scale).magnitude == steps
+    assert (steps * scale / Minute).in_unit(zero.unit / Minute).magnitude == steps
