@@ -1,15 +1,12 @@
 import functools
-import operator
 from collections import defaultdict, deque
 from decimal import Decimal
 from fractions import Fraction
-from functools import reduce
 from math import gcd, isfinite, isqrt, ulp
 from sys import float_info
-from typing import Dict, Iterable, List, NamedTuple, Tuple, TypeVar
+from typing import Dict, List, NamedTuple, Tuple
 
 from measured import (
-    Dimension,
     FractionalDimensionError,
     Number,
     Numeric,
@@ -193,10 +190,7 @@ def _scale(magnitude: Numeric, ratio: Ratio) -> Numeric:
     return _div(numerator, denominator)
 
 
-Exponent = int
 Path = List[Tuple[Ratio, Offset]]
-RoughPlan = List[Tuple[Unit, Unit, Exponent]]
-Factors = Dict[Dimension, List[Tuple[Unit, Exponent]]]
 
 
 @functools.lru_cache(maxsize=None)
@@ -216,58 +210,54 @@ def _plan_conversion(start: Unit, end: Unit) -> Path:
 
 
 def _factor_path(start: Unit, end: Unit) -> Path:
-    start_factors = _splat(start)
-    end_factors = _splat(end)
+    # A conversion between two areas can still apply when both are
+    # divided by the same unit, even if their lengths have no conversion.
+    quotient = start / end
+    numerator, denominator = quotient.as_ratio()
+    direct = _find_path(numerator, denominator)
+    if direct:
+        return [(scale, 0) for scale, _ in direct]
 
-    inlined: Path = [(ratio, 0) for ratio in _replace_factors(start_factors)]
-    inlined.extend((ratio**-1, 0) for ratio in _replace_factors(end_factors))
+    path: Path = []
 
-    # Dimensionless factors can still carry a ratio, as in degrees per
-    # radian. Move denominator terms across the equality before pairing.
-    numerators = []
-    denominators = []
-    for factors, side in ((start_factors, 1), (end_factors, -1)):
-        for unit, sign in factors.pop(Number, []):
-            if sign == side:
-                numerators.append(unit)
-            else:
-                denominators.append(unit)
-    if len(numerators) != len(denominators):
-        raise ConversionNotFound(
-            f"Unmatched dimensionless factors in {start} and {end}"
-        )
-    plan = [(a, b, 1) for a, b in zip(numerators, denominators)]
+    # Moving the target across the equality gives each factor a signed
+    # power, even when its dimension has no exponents (degrees per radian).
+    pending = list(quotient.factors.items())
+    powers: Dict[Unit, int] = defaultdict(int)
+    while pending:
+        factor, power = pending.pop()
+        definition = _simpler_definition(factor)
+        if definition is not None:
+            path.extend(
+                (scale**power, 0) for scale, _ in _find_path(factor, definition)
+            )
+            pending.extend((f, p * power) for f, p in definition.factors.items())
+        else:
+            powers[factor] += power
 
-    # In feet per span, feet may convert to inches but not to spans.
-    # Pair convertible units across sides before cancelling within a side.
-    for dimension in list(start_factors):
-        for source, sign in start_factors[dimension].copy():
-            for target, target_sign in end_factors.get(dimension, []):
-                if sign == target_sign and _find_path(source, target):
-                    plan.append((source, target, sign))
-                    _clean_remove(start_factors, dimension, (source, sign))
-                    _clean_remove(end_factors, dimension, (target, sign))
-                    break
+    # Independent families can measure the same dimension. Cancel powers
+    # only within a family connected by a conversion path.
+    for source, power in powers.items():
+        if power <= 0:
+            continue
+        for target, remaining in powers.items():
+            if remaining >= 0 or source.dimension is not target.dimension:
+                continue
+            steps = _find_path(source, target)
+            if not steps:
+                continue
+            count = min(power, -remaining)
+            # Factors express intervals. Only whole readings have offsets.
+            path.extend((scale**count, 0) for scale, _ in steps)
+            powers[target] += count
+            power -= count
+            if not power:
+                break
+        powers[source] = power
 
-    plan += _cancel_factors(end_factors)
-    plan += _cancel_factors(start_factors, invert=True)
-    plan += _match_factors(start_factors, end_factors)
-    plan += [
-        (end, start, exponent)
-        for start, end, exponent in _match_factors(end_factors, start_factors)
-    ]
-
-    if start_factors or end_factors:
+    if any(powers.values()):
         raise ConversionNotFound(f"No conversion from {start} to {end}")
-
-    # Only whole scale readings have a zero point. Factors in a rate or
-    # product express intervals, so only the size of each step matters.
-    for start, end, exponent in plan:
-        path = _find_path(start, end)
-        if not path:
-            raise ConversionNotFound(f"No conversion from {start} to {end}")
-        inlined.extend((scale**exponent, 0) for scale, _ in path)
-    return inlined
+    return path
 
 
 def _combine_ratios(path: Path) -> Path:
@@ -288,138 +278,34 @@ def _combine_ratios(path: Path) -> Path:
     return combined
 
 
-def _replace_factors(factors: Factors) -> List[Ratio]:
-    def largest_factor(unit: Unit) -> int:
-        return max(sum(map(abs, factor.dimension.exponents)) for factor in unit.factors)
-
-    plan: List[Ratio] = []
-    pending = [pair for units in factors.values() for pair in units]
-    while pending:
-        unit, sign = pending.pop()
-        size = sum(map(abs, unit.dimension.exponents))
-        if size <= 1:
-            continue
-
-        # A quart leads to cubic inches through a gallon. Follow named
-        # units, but only expand into strictly simpler factors so that
-        # circular definitions cannot keep adding work.
-        queue = deque([unit])
-        visited = {unit}
-        while queue:
-            candidate = queue.popleft()
-            if largest_factor(candidate) < size:
-                _clean_remove(factors, unit.dimension**sign, (unit, sign))
-                plan.extend(scale**sign for scale, _ in _find_path(unit, candidate))
-                for dimension, units in _splat(candidate**sign).items():
-                    factors.setdefault(dimension, []).extend(units)
-                    pending.extend(units)
-                break
-            # Prefer a definition in fundamental units over another
-            # derived unit that would require a second expansion.
-            for neighbor in sorted(_ratios[candidate], key=largest_factor):
-                if neighbor not in visited:
-                    visited.add(neighbor)
-                    queue.append(neighbor)
-    return plan
+def _complexity(unit: Unit) -> tuple[int, bool]:
+    # An inverse dimension like frequency can expand into a reciprocal
+    # of a fundamental unit without increasing the number of exponents.
+    exponents = unit.dimension.exponents
+    return sum(map(abs, exponents)), any(e < 0 for e in exponents)
 
 
-def _match_factors(
-    start_factors: Factors,
-    end_factors: Factors,
-) -> RoughPlan:
-    plan: RoughPlan = []
+def _simpler_definition(unit: Unit) -> Unit | None:
+    size = _complexity(unit)
+    if size <= (1, False):
+        return None
 
-    dimensions_to_match = _by_complex_first(
-        dimension for dimension, factors in end_factors.items() for _ in factors
-    )
+    def largest_factor(candidate: Unit) -> tuple[int, bool]:
+        return max(map(_complexity, candidate.factors))
 
-    for end_dimension in dimensions_to_match:
-        # go see if you can make a complete factor of end_dimension out of the
-        # dimensions available in start_factors
-        dimension_factors: List[Dimension] = []
-        dimensions_to_check = _by_complex_first(
-            dimension for dimension, factors in start_factors.items() for _ in factors
-        )
-
-        remaining = end_dimension
-        while dimensions_to_check:
-            start_dimension = dimensions_to_check.pop(0)
-            if start_dimension.is_factor(remaining):
-                dimension_factors.append(start_dimension)
-                remaining /= start_dimension
-
-            if remaining is Number:
-                break
-
-        if not dimension_factors:
-            continue
-
-        discovered_dimension = reduce(operator.mul, dimension_factors)
-        if discovered_dimension is not end_dimension:
-            continue
-
-        end_factor, exponent = _clean_pop(end_factors, end_dimension)
-        combined_start_factor: Unit = reduce(
-            operator.mul,
-            [
-                unit ** (sign * exponent)
-                for unit, sign in (
-                    _clean_pop(start_factors, d) for d in dimension_factors
-                )
-            ],
-        )
-
-        plan.append((combined_start_factor, end_factor, exponent))
-
-    return plan
-
-
-def _cancel_factors(factors: Factors, invert: bool = False) -> RoughPlan:
-    plan: RoughPlan = []
-
-    for dimension in list(factors):
-        inverse = dimension**-1
-        while dimension in factors and inverse in factors:
-            end_factor, exponent = _clean_pop(factors, dimension)
-            start_factor, _ = _clean_pop(factors, inverse)
-            plan.append((start_factor, end_factor, -exponent if invert else exponent))
-
-    return plan
-
-
-def _splat(unit: Unit) -> Factors:
-    splatted: Factors = defaultdict(list)
-    for factor, exponent in unit.factors.items():
-        if factor is One:
-            continue
-        # The dimension alone loses the sign for dimensionless units like radians.
-        sign = -1 if exponent < 0 else 1
-        splatted[factor.dimension**sign].extend([(factor, sign)] * abs(exponent))
-
-    return dict(splatted)
-
-
-def _by_complex_first(dimensions: Iterable[Dimension]) -> List[Dimension]:
-    return sorted(
-        dimensions, key=lambda d: sum(abs(e) for e in d.exponents), reverse=True
-    )
-
-
-K = TypeVar("K")
-V = TypeVar("V")
-
-
-def _clean_pop(dictionary: Dict[K, List[V]], key: K) -> V:
-    value = dictionary[key].pop(0)
-    if not dictionary[key]:
-        dictionary.pop(key)
-    return value
-
-
-def _clean_remove(dictionary: Dict[K, List[V]], key: K, item: V) -> None:
-    dictionary[key].remove(item)
-    if not dictionary[key]:
-        dictionary.pop(key)
+    # A quart leads to cubic inches through a gallon. Follow aliases but
+    # require a strict decrease at each expansion to rule out cycles.
+    queue = deque([unit])
+    visited = {unit}
+    while queue:
+        candidate = queue.popleft()
+        if largest_factor(candidate) < size:
+            return candidate
+        for neighbor in sorted(_ratios[candidate], key=largest_factor):
+            if neighbor not in visited:
+                visited.add(neighbor)
+                queue.append(neighbor)
+    return None
 
 
 @functools.lru_cache(maxsize=None)
@@ -427,7 +313,20 @@ def _find_path(start: Unit, end: Unit) -> Path:
     if start is end:
         return [(Fraction(1), 0)]
 
+    path = _search(start, end)
+    if path:
+        return path
+
     exponent, start, end = _reduce_dimension(start, end)
+    if exponent == 1:
+        return []
+
+    # An unrelated scale may overflow at this power even when the
+    # requested conversion is representable.
+    return [(ratio**exponent, 0) for ratio, _ in _search(start, end)]
+
+
+def _search(start: Unit, end: Unit) -> Path:
     # Prefer an exact chain of integer definitions over a rounded shortcut.
     for exact in (True, False):
         queue: deque[Tuple[Unit, Path]] = deque([(start, [])])
@@ -439,11 +338,7 @@ def _find_path(start: Unit, end: Unit) -> Path:
                     continue
                 steps = path + [(scale, _offsets[current].get(neighbor, 0))]
                 if neighbor is end:
-                    # An unrelated scale may overflow at this power even
-                    # when the requested conversion is representable.
-                    if exponent == 1:
-                        return steps
-                    return [(ratio**exponent, 0) for ratio, _ in steps]
+                    return steps
                 visited.add(neighbor)
                 queue.append((neighbor, steps))
 
