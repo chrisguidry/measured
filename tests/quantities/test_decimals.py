@@ -1,6 +1,10 @@
 from decimal import Decimal
 
-from measured import approximately
+from hypothesis import given
+from hypothesis.strategies import decimals
+
+from measured import Quantity, approximately
+from measured.hypothesis import base_units, quantities
 from measured.si import Ampere, Meter, Ohm, Second, Volt
 
 
@@ -45,3 +49,20 @@ def test_complex_addition() -> None:
     resistance_one = Decimal("1.23") * Ohm
     resistance_two = Decimal("3.45") * Ohm
     assert resistance_one + resistance_two == Decimal("4.68") * Ohm
+
+
+@given(
+    quantity=quantities(
+        magnitude=decimals(-1_000_000, 1_000_000, places=6), unit=base_units()
+    ),
+    factor=decimals(-1_000_000, 1_000_000, places=6),
+)
+def test_scaling_preserves_decimal_precision(
+    quantity: Quantity, factor: Decimal
+) -> None:
+    scaled = quantity * factor
+
+    assert isinstance(quantity.magnitude, Decimal)
+    assert isinstance(scaled.magnitude, Decimal)
+    assert scaled.magnitude == quantity.magnitude * factor
+    assert scaled.unit is quantity.unit
