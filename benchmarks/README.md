@@ -32,12 +32,23 @@ by seconds, and converting to kilometers per hour.
 
 The native cases use Python numbers and explicit conversion factors. In
 `construct`, `float(value)` is a no-op on an existing float. The time above
-native includes allocating a quantity as well as handling units. Only
-`native`, `baseline`, and `measured` run `add_int`, `add_decimal`, and
-`complex_ratio`. The last case divides two rates expressed in different
-mass and time units and converts the result to a dimensionless number.
-When you select several cases, the default run includes only libraries that
-support all of them.
+native includes allocating a quantity as well as handling units.
+
+Only `native`, `baseline`, and `measured` run `add_int`, `add_decimal`,
+`complex_ratio`, and the three addition cases below. `complex_ratio` divides
+two rates expressed in different mass and time units and converts the result
+to a dimensionless number. When you select several cases, the default run
+includes only libraries that support all of them.
+
+To see how the input values affect addition, compare `add_same` with three
+cases that cycle through 1,024 pairs of floats. Each worker uses the same
+seed (729) to build the pairs before timing. Each timed call takes the next
+pair and adds the two numbers or lengths in meters.
+
+- `add_varied` draws both values uniformly between −10 and 10.
+- `add_tenths` draws integer multiples of 0.1 from −99.9 through 99.8.
+- `add_repeating` divides integers from 1 through 999 by 3 for the first
+  value and by 7 for the second.
 
 ## Read the results
 

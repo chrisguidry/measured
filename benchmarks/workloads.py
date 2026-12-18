@@ -3,7 +3,9 @@
 from collections.abc import Callable
 from decimal import Decimal
 from importlib import import_module
+from itertools import cycle
 from math import isclose
+from random import Random
 from typing import Any
 
 Workload = Callable[[], object]
@@ -65,6 +67,27 @@ def _check(
         correct = isclose(magnitude, expected, rel_tol=1e-12)
     if not correct:
         raise ValueError(f"{library} {name} returned {magnitude}, expected {expected}")
+
+
+def _addition(
+    library: str,
+    name: str,
+    quantity: Callable[..., Any],
+    meter: Any,
+    values: list[tuple[float, float]],
+) -> Workload:
+    pairs = cycle((quantity(a, meter), quantity(b, meter)) for a, b in values)
+
+    def operation() -> Any:
+        a, b = next(pairs)
+        return a + b
+
+    # Fill cycle's cache before timing. Checking the last pair leaves the
+    # first pair ready for the first timed call.
+    for _ in range(len(values) - 1):
+        next(pairs)
+    _check(library, name, operation(), sum(values[-1]), meter)
+    return operation
 
 
 def workloads(library: str) -> dict[str, Workload]:
@@ -149,6 +172,22 @@ def workloads(library: str) -> dict[str, Workload]:
         add("add_int", lambda: a + b, 4000, m)
         x, y = quantity(Decimal("1.25"), m), quantity(Decimal("2.75"), m)
         add("add_decimal", lambda: x + y, Decimal("4.00"), m)
+
+        rng = Random(729)
+        for name, values in {
+            "add_varied": [
+                (rng.uniform(-10, 10), rng.uniform(-10, 10)) for _ in range(1024)
+            ],
+            "add_tenths": [
+                (rng.randrange(-999, 999) / 10, rng.randrange(-999, 999) / 10)
+                for _ in range(1024)
+            ],
+            "add_repeating": [
+                (rng.randrange(1, 1000) / 3, rng.randrange(1, 1000) / 7)
+                for _ in range(1024)
+            ],
+        }.items():
+            cases[name] = _addition(library, name, quantity, m, values)
 
     ratio = 32_000 * 31_557_600  # Ounces per US ton × seconds per Julian year.
     if library == "native":
