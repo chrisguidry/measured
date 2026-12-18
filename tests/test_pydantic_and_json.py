@@ -11,7 +11,7 @@ from hypothesis import example, given
 from pydantic import BaseModel, TypeAdapter
 
 import measured.json
-from measured import Dimension, Length, Prefix, Quantity, Unit
+from measured import Dimension, IdentityPrefix, Length, Prefix, Quantity, Unit
 from measured.hypothesis import prefixes, units
 from measured.si import Centi, Day, Gram, Hecto, Hour, Kilo, Meter, Milli, Second
 from measured.us import Inch
@@ -74,23 +74,59 @@ def test_quantity_json_preserves_unit_identity(prefix: Prefix, unit: Unit) -> No
     assert restored.magnitude == quantity.magnitude
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="After importing US units, the reader interprets hh as a hand",
-)
-def test_quantity_json_preserves_hectohours_when_reader_knows_us_units() -> None:
+@pytest.fixture(scope="module")
+def symbol_only_unit() -> Unit:
+    return Unit(IdentityPrefix, {}, Length, symbol="test-span-only")
+
+
+def test_quantity_json_preserves_symbol_only_factors(symbol_only_unit: Unit) -> None:
+    unit = Kilo * symbol_only_unit
+    payload = json.dumps(1 * unit, cls=measured.json.MeasuredJSONEncoder)
+    restored = json.loads(payload, cls=measured.json.MeasuredJSONDecoder)
+    assert restored.unit is unit
+
+
+def test_pydantic_preserves_symbol_only_factors(symbol_only_unit: Unit) -> None:
+    unit = Kilo * symbol_only_unit
+    adapter = TypeAdapter(Quantity)
+    assert adapter.validate_json(adapter.dump_json(1 * unit)).unit is unit
+
+
+@pytest.fixture(scope="module")
+def hectohours_from_si() -> bytes:
     script = """
 import json
 from measured.json import MeasuredJSONEncoder
-from measured.si import Hecto, Hour
+from measured.si import Hecto, Hour, Meter
 
-print(json.dumps(1 * (Hecto * Hour), cls=MeasuredJSONEncoder))
+hectohour = Hecto * Hour
+print(json.dumps([1 * hectohour, 2 * hectohour / Meter], cls=MeasuredJSONEncoder))
 """
-    payload = subprocess.check_output([sys.executable, "-c", script], timeout=10)
-    restored = json.loads(payload, cls=measured.json.MeasuredJSONDecoder)
+    return subprocess.check_output([sys.executable, "-c", script], timeout=10)
 
-    assert restored.unit is Hecto * Hour
+
+def test_quantity_json_preserves_hectohours_when_reader_knows_us_units(
+    hectohours_from_si: bytes,
+) -> None:
+    duration, rate = json.loads(
+        hectohours_from_si, cls=measured.json.MeasuredJSONDecoder
+    )
+    assert duration.unit is Hecto * Hour
+    assert rate.unit is Hecto * Hour / Meter
+
+
+def test_pydantic_preserves_hectohours_when_reader_knows_us_units(
+    hectohours_from_si: bytes,
+) -> None:
+    duration, rate = TypeAdapter(list[Quantity]).validate_json(hectohours_from_si)
+    assert duration.unit is Hecto * Hour
+    assert rate.unit is Hecto * Hour / Meter
+
+
+def test_quantity_json_reads_legacy_prefixed_unit_strings() -> None:
+    payload = '{"__measured__": "Quantity", "magnitude": 3, "unit": "km"}'
+    quantity = json.loads(payload, cls=measured.json.MeasuredJSONDecoder)
+    assert quantity.unit is Kilo * Meter
 
 
 @pytest.mark.parametrize("unit", [Kilo * Meter, Meter / Second, (Kilo * Meter) ** 2])
