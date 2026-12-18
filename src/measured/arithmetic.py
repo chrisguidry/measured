@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 from fractions import Fraction
-from math import isfinite, isqrt, ulp
+from math import hypot, isfinite, isqrt, ulp
 from sys import float_info
 from typing import NamedTuple, Union
 
@@ -143,3 +143,33 @@ class _Affine(NamedTuple):
             return float(result)
         except OverflowError:
             return _decimal(result)
+
+
+def _hypot(left: Numeric, right: Numeric) -> Numeric:
+    if not left or not right:
+        return abs(left or right)
+    if not isinstance(left, Decimal) and not isinstance(right, Decimal):
+        try:
+            return hypot(left, right)
+        except OverflowError:
+            pass
+
+    # Scale before squaring to keep the intermediate values in range.
+    a, b = sorted(
+        abs(Decimal(str(x)) if isinstance(x, float) else Decimal(x))
+        for x in (left, right)
+    )
+    if b.is_infinite():
+        return b
+    return b * (1 + (a / b) ** 2).sqrt()
+
+
+def _power_term(
+    coefficient: Numeric, base: Numeric, power: int, uncertainty: Numeric
+) -> Numeric:
+    # For a reciprocal, x**-2 can underflow or overflow even when
+    # the complete change dx / x**2 is representable.
+    if all(map(_finite, (coefficient, base, uncertainty))):
+        result = _reading(coefficient) * _reading(base) ** power * _reading(uncertainty)
+        return _Affine().rounded(result, coefficient, base, uncertainty)
+    return _mul(_mul(coefficient, _pow(base, power)), uncertainty)

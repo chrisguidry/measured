@@ -96,6 +96,14 @@ def convert(quantity: Quantity, other_unit: Unit) -> Quantity:
     return Quantity(magnitude, other_unit)
 
 
+def convert_interval(quantity: Quantity, other_unit: Unit) -> Quantity:
+    """Convert the distance between readings without shifting the zero point."""
+    magnitude = quantity.magnitude
+    for step in _plan_conversion(quantity.unit, other_unit):
+        magnitude = step.interval().convert(magnitude)
+    return Quantity(magnitude, other_unit)
+
+
 def _exact(left: Quantity, right: Quantity) -> _Affine | None:
     path = _plan_conversion(left.unit, right.unit)
     if (
@@ -111,6 +119,15 @@ def _exact(left: Quantity, right: Quantity) -> _Affine | None:
 def combine(left: Quantity, right: Quantity, *, subtract: bool) -> Quantity:
     """Add or subtract in the left unit, rounding only the final reading."""
     a, b = left.magnitude, right.magnitude
+    # Fractions discard significant trailing zeros in Decimal readings.
+    # Only floats need normalization when the units already agree.
+    if (
+        left.unit is right.unit
+        and not isinstance(a, float)
+        and not isinstance(b, float)
+    ):
+        return Quantity(_sub(a, b) if subtract else _add(a, b), left.unit)
+
     transform = _exact(right, left)
     if transform is not None:
         # A converted operand can round to the other operand, losing the

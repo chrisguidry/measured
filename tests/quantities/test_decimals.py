@@ -1,7 +1,8 @@
 from decimal import Decimal, localcontext
+from fractions import Fraction
 
 from hypothesis import given
-from hypothesis.strategies import decimals
+from hypothesis.strategies import decimals, integers
 
 from measured import Length, Quantity, approximately
 from measured.hypothesis import base_units, quantities
@@ -39,6 +40,15 @@ def test_simple_subtraction() -> None:
     assert distance_one - distance_two == Decimal("1.23") * Meter
 
 
+def test_decimal_arithmetic_in_one_unit_preserves_significant_zeros() -> None:
+    length = Decimal("0.20") * Meter
+
+    assert str((length + length).magnitude) == "0.40"
+    assert str((length - length).magnitude) == "0.00"
+    assert str((length + 1 * Meter).magnitude) == "1.20"
+    assert str((1 * Meter - length).magnitude) == "0.80"
+
+
 def test_subtracting_equal_lengths_leaves_no_residue() -> None:
     meters = Decimal("0.001") * Meter
     millimeters = 1 * (Milli * Meter)
@@ -64,6 +74,11 @@ def test_decimal_and_float_arithmetic_uses_the_same_reading_as_comparison() -> N
     assert exact == rounded
     assert (exact - rounded).magnitude == 0
     assert (rounded + exact).magnitude == Decimal("0.2")
+
+
+def test_float_arithmetic_in_one_unit_uses_decimal_readings() -> None:
+    assert (0.1 * Meter + 0.2 * Meter).magnitude == 0.3
+    assert (0.3 * Meter - 0.2 * Meter).magnitude == 0.1
 
 
 def test_decimal_scaling_uses_the_reading_of_the_float_factor() -> None:
@@ -102,6 +117,24 @@ def test_repeating_fraction_rounds_after_subtraction() -> None:
         assert shorter < longer
         assert (shorter - longer).magnitude == Decimal("-0.000003333")
         assert (longer - shorter).magnitude == Decimal("0.00004")
+
+
+@given(precision=integers(2, 60), inches=integers(-1_000_000, 1_000_000))
+def test_comparison_and_difference_with_rounded_feet(
+    precision: int, inches: int
+) -> None:
+    with localcontext() as context:
+        context.prec = precision
+        feet = Decimal(inches) / 12
+        rounded = feet * Foot
+        original = inches * Inch
+        difference = Fraction(feet) - Fraction(inches, 12)
+
+        assert (rounded < original) == (difference < 0)
+        assert (rounded == original) == (difference == 0)
+        assert (rounded - original).magnitude == (
+            Decimal(difference.numerator) / difference.denominator
+        )
 
 
 def test_exponentation() -> None:

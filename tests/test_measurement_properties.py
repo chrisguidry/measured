@@ -1,11 +1,14 @@
+from decimal import Decimal
 from math import hypot
+from operator import add, mul, sub, truediv
+from typing import Callable
 
 import pytest
 from hypothesis import example, given
 from hypothesis.strategies import integers, one_of
 
-from measured import Measurement
-from measured.si import Meter, Second
+from measured import Measurement, One, Quantity
+from measured.si import Celsius, Kelvin, Meter, Second
 
 values = integers(-100, 100)
 nonzero = one_of(integers(-100, -1), integers(1, 100))
@@ -96,3 +99,108 @@ def test_equality_is_symmetric_when_one_interval_contains_the_other(
 
     assert outer == inner
     assert inner == outer
+
+
+@pytest.mark.parametrize("combine", [mul, truediv])
+def test_decimal_uncertainty_preserves_both_endpoints(
+    combine: Callable[[Measurement, Quantity], Measurement],
+) -> None:
+    measurement = Measurement(Decimal(1) * Meter, Decimal("0.3"))
+    result = combine(measurement, 1 * Second)
+
+    assert result.uncertainty.magnitude == Decimal("0.3")
+    assert result == Decimal("0.7") * result.measurand.unit
+    assert result == Decimal("1.3") * result.measurand.unit
+
+
+@pytest.mark.parametrize("combine", [add, sub])
+@pytest.mark.parametrize("scale", [1e-200, 1e200])
+def test_temperature_uncertainties_are_intervals(
+    combine: Callable[[Measurement, Measurement], Measurement], scale: float
+) -> None:
+    left = Measurement(1 * Kelvin, 3 * scale)
+    right = Measurement(1 * Celsius, 4 * scale)
+
+    assert combine(left, right).uncertainty.magnitude == pytest.approx(
+        5 * scale, rel=1e-15, abs=0
+    )
+
+
+@pytest.mark.parametrize("value", [1e-162, 1e162])
+def test_reciprocal_uncertainty_matches_division(value: float) -> None:
+    length = Measurement(value * Meter, value)
+
+    assert (length**-1).uncertainty.magnitude == pytest.approx(
+        1 / value, rel=1e-15, abs=0
+    )
+    assert (1 * One / length).uncertainty.magnitude == pytest.approx(
+        1 / value, rel=1e-15, abs=0
+    )
+
+
+@pytest.mark.parametrize(
+    "x, y, dy, expected",
+    [(1e300, 1e180, 1e-180, 1e-240), (1e-300, 1e-180, 1e180, 1e240)],
+)
+def test_quotient_uncertainty_when_the_relative_error_is_outside_float_range(
+    x: float, y: float, dy: float, expected: float
+) -> None:
+    result = (x * Meter) / Measurement(y * Second, dy)
+
+    assert result.uncertainty.magnitude == pytest.approx(expected, rel=1e-15, abs=0)
+
+
+@pytest.mark.parametrize("scale", [Decimal("0"), Decimal("1e-500"), Decimal("1e500")])
+def test_decimal_errors_combine_in_quadrature(scale: Decimal) -> None:
+    x = Measurement(Decimal(1) * Meter, 3 * scale)
+    y = Measurement(Decimal(1) * Second, 4 * scale)
+
+    assert (x * y).uncertainty.magnitude == 5 * scale
+    assert (x / y).uncertainty.magnitude == 5 * scale
+
+
+def test_an_infinite_error_remains_unbounded_after_squaring() -> None:
+    length = Measurement(1 * Meter, float("inf"))
+
+    assert (length**2).uncertainty.magnitude == float("inf")
+
+
+def test_integer_errors_larger_than_a_float_combine_in_quadrature() -> None:
+    left = Measurement(1 * Meter, 3 * 10**400)
+    right = Measurement(1 * Meter, 4 * 10**400)
+
+    assert (left + right).uncertainty.magnitude == 5 * 10**400
+
+
+def test_mixed_errors_use_the_decimal_reading_of_a_float() -> None:
+    left = Measurement(1 * Meter, Decimal("0.3"))
+    right = Measurement(1 * Meter, 0.4)
+
+    assert (left + right).uncertainty.magnitude == Decimal("0.5")
+
+
+@pytest.mark.parametrize("combine", [mul, truediv])
+def test_exact_factor_preserves_integer_uncertainty(
+    combine: Callable[[Measurement, Quantity], Measurement],
+) -> None:
+    uncertainty = (2**54 + 1) * Meter
+    length = Measurement(1 * Meter, uncertainty)
+
+    assert combine(length, 1 * Second).uncertainty.magnitude == uncertainty.magnitude
+
+
+def test_zeroth_power_of_a_decimal_zero_is_constant() -> None:
+    length = Measurement(Decimal(0) * Meter, Decimal("0.1"))
+    constant = length**0
+
+    assert constant.measurand == 1 * One
+    assert constant.uncertainty == 0 * One
+
+
+@pytest.mark.parametrize("combine", [add, sub, mul, truediv])
+def test_combining_unbounded_decimal_errors(
+    combine: Callable[[Measurement, Measurement], Measurement],
+) -> None:
+    length = Measurement(1 * Meter, Decimal("Infinity"))
+
+    assert combine(length, length).uncertainty.magnitude == Decimal("Infinity")
