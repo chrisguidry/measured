@@ -4,7 +4,8 @@ from collections import defaultdict, deque
 from decimal import Decimal
 from fractions import Fraction
 from functools import reduce
-from math import gcd, isfinite
+from math import gcd, isfinite, isqrt, ulp
+from sys import float_info
 from typing import Dict, Iterable, List, NamedTuple, Tuple, TypeVar
 
 from measured import (
@@ -120,16 +121,51 @@ def comparable(left: Quantity, right: Quantity) -> tuple[Numeric, Numeric]:
         return first, second
 
     path = _plan_conversion(left.unit, right.unit)
-    if len(path) == 1 and not path[0][1]:
-        ratio = path[0][0]
-        if (
-            isinstance(left.magnitude, int)
-            and isinstance(right.magnitude, int)
-            and isinstance(ratio, Fraction)
-        ):
-            return left.magnitude * ratio.numerator, right.magnitude * ratio.denominator
+    if not path or (len(path) == 1 and not path[0][1]):
+        ratio = path[0][0] if path else Fraction(1)
+        a, b = left.magnitude, right.magnitude
+        if isinstance(ratio, Fraction) and _finite(a) and _finite(b):
+            n, d = _reading_ratio(a)
+            m, e = _reading_ratio(b)
+            return n * ratio.numerator * e, m * ratio.denominator * d
 
     return left.in_unit(right.unit).magnitude, right.magnitude
+
+
+def _finite(value: Numeric) -> bool:
+    if isinstance(value, Decimal):
+        return value.is_finite()
+    return isinstance(value, int) or isfinite(value)
+
+
+def _reading_ratio(value: Numeric) -> tuple[int, int]:
+    # Decimal rendering loses relative precision at the subnormal boundary.
+    if (
+        not isinstance(value, float)
+        or value.is_integer()
+        or abs(value) < float_info.min
+    ):
+        return value.as_integer_ratio()
+
+    # Fractions with denominators at most d differ by at least 1/d².
+    # Require another factor of d in decimal precision to distinguish
+    # recurring fractions from coincidental matches to long decimals.
+    reading = Decimal(str(value))
+    decimal = reading.as_integer_ratio()
+    steps = ulp(value).as_integer_ratio()[1]
+    limit = isqrt(steps // 2)
+    # A different fraction is at least 1/(decimal denominator × limit)
+    # away. Skip the search when that exceeds one float step.
+    if decimal[1] * limit >= steps:
+        fraction = Fraction(value).limit_denominator(limit)
+        # An exact binary fraction within the bound needs no inference.
+        # Its shortest decimal can omit digits, as with gigabits in gibibits.
+        precision = 10 ** -int(reading.as_tuple().exponent)
+        if fraction == value or (
+            fraction.denominator**3 <= precision and float(fraction) == value
+        ):
+            return fraction.as_integer_ratio()
+    return decimal
 
 
 def _scale(magnitude: Numeric, ratio: Ratio) -> Numeric:
@@ -137,10 +173,12 @@ def _scale(magnitude: Numeric, ratio: Ratio) -> Numeric:
     # product or the reciprocal alone can exceed the range of a float.
     if (
         isinstance(ratio, Fraction)
-        and isinstance(magnitude, float)
-        and isfinite(magnitude)
+        and not isinstance(magnitude, int)
+        and _finite(magnitude)
     ):
-        n, d = magnitude.as_integer_ratio()
+        n, d = _reading_ratio(magnitude)
+        if isinstance(magnitude, Decimal):
+            return Decimal(n * ratio.numerator) / (d * ratio.denominator)
         return (n * ratio.numerator) / (d * ratio.denominator)
 
     numerator = _mul(magnitude, ratio.numerator)
@@ -199,17 +237,28 @@ def _factor_path(start: Unit, end: Unit) -> Path:
             f"Unmatched dimensionless factors in {start} and {end}"
         )
     plan = [(a, b, 1) for a, b in zip(numerators, denominators)]
+
+    # In feet per span, feet may convert to inches but not to spans.
+    # Pair convertible units across sides before cancelling within a side.
+    for dimension in list(start_factors):
+        for source, sign in start_factors[dimension].copy():
+            for target, target_sign in end_factors.get(dimension, []):
+                if sign == target_sign and _find_path(source, target):
+                    plan.append((source, target, sign))
+                    _clean_remove(start_factors, dimension, (source, sign))
+                    _clean_remove(end_factors, dimension, (target, sign))
+                    break
+
+    plan += _cancel_factors(end_factors)
+    plan += _cancel_factors(start_factors, invert=True)
     plan += _match_factors(start_factors, end_factors)
     plan += [
         (end, start, exponent)
         for start, end, exponent in _match_factors(end_factors, start_factors)
     ]
 
-    plan += _cancel_factors(end_factors)
-    plan += _cancel_factors(start_factors, invert=True)
-
-    assert not start_factors
-    assert not end_factors
+    if start_factors or end_factors:
+        raise ConversionNotFound(f"No conversion from {start} to {end}")
 
     # Only whole scale readings have a zero point. Factors in a rate or
     # product express intervals, so only the size of each step matters.
@@ -240,52 +289,37 @@ def _combine_ratios(path: Path) -> Path:
 
 
 def _replace_factors(factors: Factors) -> List[Ratio]:
+    def largest_factor(unit: Unit) -> int:
+        return max(sum(map(abs, factor.dimension.exponents)) for factor in unit.factors)
+
     plan: List[Ratio] = []
+    pending = [pair for units in factors.values() for pair in units]
+    while pending:
+        unit, sign = pending.pop()
+        size = sum(map(abs, unit.dimension.exponents))
+        if size <= 1:
+            continue
 
-    # Continue looking for replacements until the plan stops changing
-    previous_plan_size = -1
-    while len(plan) != previous_plan_size:
-        previous_plan_size = len(plan)
-
-        replacements: List[Tuple[Dimension, Unit, Exponent, Unit]] = []
-
-        for dimension, units in factors.items():
-            # Only try this for units in higher/derived dimensions
-            if sum(abs(e) for e in dimension.exponents) <= 1:
-                continue
-
-            for unit, sign in units:
-                alternatives = sorted(
-                    _ratios[unit].keys(),
-                    key=lambda u: len(u.factors) + sum(u.factors.values()),
-                    reverse=True,
-                )
-                for alternative in alternatives:
-                    # Consider this a better alternative if it has more factors, or it
-                    # has factors with higher exponents, and will thus "splat" out into
-                    # a larger number of smaller/more fundamental units
-                    has_more_factors = len(alternative.factors) > len(unit.factors)
-                    has_smaller_factors = sum(alternative.factors.values()) > sum(
-                        unit.factors.values()
-                    )
-
-                    if has_more_factors or has_smaller_factors:
-                        replacements.append((dimension, unit, sign, alternative))
-                        break
-
-        for dimension, unit, overall_sign, alternative in replacements:
-            ratio = _ratios[unit][alternative]
-
-            _clean_remove(factors, dimension, (unit, overall_sign))
-            for unit, exponent in alternative.factors.items():
-                unit_sign = overall_sign * (-1 if exponent < 0 else 1)
-                unit_dimension = unit.dimension**unit_sign
-                if unit_dimension not in factors:
-                    factors[unit_dimension] = []
-                factors[unit_dimension].extend([(unit, unit_sign)] * abs(exponent))
-
-            plan.append(ratio**overall_sign)
-
+        # A quart leads to cubic inches through a gallon. Follow named
+        # units, but only expand into strictly simpler factors so that
+        # circular definitions cannot keep adding work.
+        queue = deque([unit])
+        visited = {unit}
+        while queue:
+            candidate = queue.popleft()
+            if largest_factor(candidate) < size:
+                _clean_remove(factors, unit.dimension**sign, (unit, sign))
+                plan.extend(scale**sign for scale, _ in _find_path(unit, candidate))
+                for dimension, units in _splat(candidate**sign).items():
+                    factors.setdefault(dimension, []).extend(units)
+                    pending.extend(units)
+                break
+            # Prefer a definition in fundamental units over another
+            # derived unit that would require a second expansion.
+            for neighbor in sorted(_ratios[candidate], key=largest_factor):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append(neighbor)
     return plan
 
 

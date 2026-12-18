@@ -138,6 +138,7 @@ from . import (
     Time,
     Unit,
     Volume,
+    conversions,
 )
 
 # https://en.wikipedia.org/wiki/Metric_prefix
@@ -232,7 +233,7 @@ Hectare = Area.unit(name="hectare", symbol="ha")
 Hectare.equals(10000 * Meter**2)
 
 Liter = Volume.unit(name="liter", symbol="L")
-Liter.equals(0.001 * Meter**3)
+conversions.equate(1000 * Liter, 1 * Meter**3)
 
 # Time
 Minute = Time.unit("minute", "min")

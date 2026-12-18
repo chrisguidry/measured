@@ -29,7 +29,7 @@ def test_point() -> None:
 
     assert 1 * Point == (1 / 12) * Pica
     assert 1 * Point == approximately((1 / 72) * Inch)
-    assert 1 * Point == (127 / 360 * Milli * Meter)
+    assert 360 * Point == 127 * (Milli * Meter)
     assert 1 * Point == approximately(352.778 * Micro * Meter, within=7e-7)
 
 

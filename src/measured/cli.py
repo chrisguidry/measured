@@ -31,15 +31,19 @@ parser.add_argument("--list", action="store_true", help="List all available unit
 
 
 def all_equivalents(quantity: Quantity) -> Generator[Quantity, None, None]:
-    visited = {quantity.unit}
-    pending = [quantity.unit]
-    while pending:
-        for other in conversions._ratios[pending.pop()]:
-            if other in visited:
-                continue
-            visited.add(other)
-            pending.append(other)
-            yield quantity.in_unit(other)
+    # Conversions can follow the factors of a unit, even when it has no
+    # explicit conversions of its own. Planning one can grow the registry.
+    for unit, ratios in tuple(conversions._ratios.items()):
+        if (
+            not ratios
+            or unit is quantity.unit
+            or unit.dimension is not quantity.unit.dimension
+        ):
+            continue
+        try:
+            yield quantity.in_unit(unit)
+        except conversions.ConversionNotFound:
+            continue
 
 
 def dot_aligned(

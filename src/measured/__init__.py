@@ -1098,7 +1098,14 @@ class Quantity:
         return self.in_unit(self.unit._unprefixed())
 
     def in_unit(self, other: Unit) -> "Quantity":
-        """Convert this Quantity into another unit"""
+        """Convert this Quantity into another unit.
+
+        On rational scales, conversions and comparisons use a float's
+        shortest decimal or a simpler fraction that rounds to it, such
+        as one third. Integral and subnormal floats keep their exact value.
+        Several readings can round to the same float, so a round trip can
+        change the result. Use `Decimal` for an exact decimal input.
+        """
         return conversions.convert(self, other)
 
     # JSON support
@@ -1286,7 +1293,7 @@ class Quantity:
         if not isinstance(other, Quantity):
             return NotImplemented
 
-        if self.unit is other.unit:
+        if self.unit is other.unit and type(self.magnitude) is type(other.magnitude):
             return self.magnitude == other.magnitude
 
         try:
@@ -1302,7 +1309,7 @@ class Quantity:
         if not isinstance(other, Quantity):
             return NotImplemented
 
-        if self.unit is other.unit:
+        if self.unit is other.unit and type(self.magnitude) is type(other.magnitude):
             return self.magnitude < other.magnitude
 
         try:

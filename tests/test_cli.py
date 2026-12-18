@@ -41,6 +41,11 @@ def test_can_print_conversions() -> None:
     assert re.findall(r"0\.3048\s+meter", output)
 
 
+def test_can_print_conversions_for_cubic_yards() -> None:
+    output = run("measured 1 yard^3")
+    assert re.search(r"764\.554857984\s+liter", output)
+
+
 def test_can_handle_no_conversions() -> None:
     output = run("measured 1 steradian")
     assert "Magnitude: 1" in output

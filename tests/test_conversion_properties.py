@@ -1,10 +1,10 @@
-from math import pi
+from math import lcm, pi
 
 import pytest
 from hypothesis import assume, example, given
 from hypothesis.strategies import floats, integers, sampled_from
 
-from measured import Length, Unit
+from measured import Area, Length, Unit
 from measured.conversions import ConversionNotFound
 from measured.hypothesis import base_units, units
 from measured.iec import Bit, Byte, Kibi, Mebi
@@ -47,6 +47,48 @@ def test_length_conversion_is_independent_of_route(
     assert direct.magnitude == pytest.approx(value * scale, rel=1e-12, abs=0)
     assert indirect.magnitude == pytest.approx(value * scale, rel=1e-12, abs=0)
     assert direct.in_unit(source).magnitude == pytest.approx(value, rel=1e-12, abs=0)
+
+
+micrometers_per_unit = {
+    Milli * Meter: 1000,
+    Meter: 1_000_000,
+    Inch: 25_400,
+    Foot: 304_800,
+    Yard: 914_400,
+    Mile: 1_609_344_000,
+}
+exact_lengths = sampled_from(list(micrometers_per_unit))
+
+
+@given(
+    n=integers(-(10**100), 10**100),
+    source=exact_lengths,
+    via=exact_lengths,
+    target=exact_lengths,
+)
+@example(n=1, source=Foot, via=Inch, target=Meter)
+@example(n=33, source=Milli * Meter, via=Inch, target=Foot)
+@example(n=-(2**53 + 1), source=Mile, via=Meter, target=Inch)
+def test_exact_length_conversions_agree_across_three_units(
+    n: int, source: Unit, via: Unit, target: Unit
+) -> None:
+    source_size = micrometers_per_unit[source]
+    via_size = micrometers_per_unit[via]
+    target_size = micrometers_per_unit[target]
+    micrometers = n * lcm(source_size, via_size, target_size)
+    start = (micrometers // source_size) * source
+    middle = (micrometers // via_size) * via
+    end = (micrometers // target_size) * target
+    longer = (micrometers // target_size + 1) * target
+    direct = start.in_unit(target)
+    indirect = start.in_unit(via).in_unit(target)
+
+    assert start == middle == end == start
+    assert start < longer
+    assert middle < longer
+    assert isinstance(direct.magnitude, int)
+    assert isinstance(indirect.magnitude, int)
+    assert direct.magnitude == indirect.magnitude == end.magnitude
 
 
 bits_per_unit = {
@@ -172,3 +214,31 @@ def test_angle_ratios_contribute_scale_when_dimensions_cancel(power: int) -> Non
 def test_unpaired_angle_factors_cannot_disappear() -> None:
     with pytest.raises(ConversionNotFound):
         (1 * Degree**2).in_unit(Radian)
+
+
+def test_area_without_a_length_definition_cannot_be_reduced() -> None:
+    plot = Area.unit("test plot", "test-plot")
+    field = Area.unit("test field", "test-field")
+    field.equals(10 * plot)
+
+    with pytest.raises(ConversionNotFound):
+        (1 * field / Meter).in_unit(Meter)
+
+    plot.equals(2 * Meter**2)
+    assert (1 * field / Meter).in_unit(Meter).magnitude == 20
+    assert (20 * Meter).in_unit(field / Meter).magnitude == 1
+
+
+def test_a_common_factor_needs_no_conversion_to_the_denominator() -> None:
+    span = Length.unit("test span", "test-span")
+
+    assert (12 * span / Foot).in_unit(span / Inch).magnitude == 1
+
+
+def test_lengths_pair_only_with_convertible_lengths() -> None:
+    span = Length.unit("isolated span", "isolated-span")
+    smoot = Length.unit("isolated smoot", "isolated-smoot")
+    smoot.equals(2 * span)
+
+    assert (1 * Foot / span).in_unit(Inch / smoot).magnitude == 24
+    assert (1 * Foot * span).in_unit(smoot * Inch).magnitude == 6
