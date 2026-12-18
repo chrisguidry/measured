@@ -71,7 +71,6 @@ dev = [
     "pydantic>2",
     "pytest",
     "pytest-asyncio",
-    "pytest-benchmark",
     "pytest-cov<7",  # 7.x starts measuring after the pytest11 entry point imports measured
     "pytest-xdist",
     "ruff",

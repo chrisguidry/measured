@@ -1,4 +1,5 @@
 .bookkeeping
+.benchmarks/
 .build
 build
 .coverage

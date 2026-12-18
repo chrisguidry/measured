@@ -66,4 +66,7 @@ $ uv run prek run --all-files
 $ uv run mkdocs build
 ```
 
+Run the [scalar benchmarks](benchmarks/README.md) to compare your checkout with
+`origin/main`, Python numbers, Pint, unyt, and Astropy.
+
 [![Issues](https://img.shields.io/github/issues/chrisguidry/measured)](https://github.com/chrisguidry/measured/issues) [![Pull Requests](https://img.shields.io/github/issues-pr/chrisguidry/measured)](https://github.com/chrisguidry/measured/pulls)

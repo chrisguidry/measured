@@ -6,7 +6,15 @@ from hypothesis.strategies import floats, integers, one_of
 
 from measured import Length, Numeric, One, Quantity, Unit, approximately
 from measured.hypothesis import quantities
-from measured.si import Meter, Second
+from measured.si import Meter, Ohm, Second
+
+
+@pytest.mark.parametrize("unit", [Meter, Ohm])
+def test_constructing_equal_quantities(unit: Unit) -> None:
+    quantity = Quantity(1_000_001, unit)
+    assert quantity.magnitude == 1_000_001
+    assert quantity.unit is unit
+    assert quantity == Quantity(1_000_001, unit)
 
 
 @given(value=one_of(floats(allow_nan=False, allow_infinity=False), integers()))

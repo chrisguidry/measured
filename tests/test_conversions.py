@@ -15,9 +15,11 @@ from measured import (
     approximately,
     conversions,
 )
+from measured.astronomical import JulianYear
 from measured.geometry import π
 from measured.physics import gₙ
 from measured.si import (
+    Ampere,
     Celsius,
     Degree,
     Hour,
@@ -31,7 +33,19 @@ from measured.si import (
     Second,
 )
 from measured.systems import iec
-from measured.us import PSI, Acre, Foot, Inch, Mile, Pica, Pound, PoundForce, Yard
+from measured.us import (
+    PSI,
+    Acre,
+    Foot,
+    Inch,
+    Mile,
+    Ounce,
+    Pica,
+    Pound,
+    PoundForce,
+    Ton,
+    Yard,
+)
 
 
 def test_disallow_self_conversion() -> None:
@@ -245,6 +259,18 @@ def test_failing_to_convert_denominator() -> None:
 
     with pytest.raises(conversions.ConversionNotFound):
         (1 * Meter / Flib).in_unit(Meter / Flob)
+
+
+def test_ratio_of_compound_rates_is_dimensionless() -> None:
+    tons = Quantity(1000, Ton / (Second * Ampere))
+    ounces = Quantity(1000, Ounce / (JulianYear * Ampere))
+
+    ratio = (tons / ounces).in_unit(One)
+
+    assert ratio.unit is One
+    ounces_per_ton = 2_000 * 16
+    seconds_per_year = 365.25 * 24 * 60 * 60
+    assert ratio.magnitude == ounces_per_ton * seconds_per_year
 
 
 def test_failing_to_collapse_dimensions() -> None:

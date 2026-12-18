@@ -1,0 +1,14 @@
+[project]
+name = "measured-benchmarks"
+version = "0.0.0"
+requires-python = ">=3.11.5"
+dependencies = [
+    "astropy",
+    "measured",
+    "pint",
+    "pyperf",
+    "unyt",
+]
+
+[tool.uv.sources]
+measured = { path = "..", editable = true }
