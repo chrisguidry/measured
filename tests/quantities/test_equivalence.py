@@ -153,6 +153,11 @@ def test_decimal_and_float_readings_agree_on_the_same_scale(unit: Unit) -> None:
     assert not rounded < exact
 
 
+def test_long_decimal_reading_keeps_all_its_digits() -> None:
+    # 13566680/109890109 also rounds to this float.
+    assert 0.123456789 * Meter == Decimal("0.123456789") * Meter
+
+
 def test_fractional_hours_convert_to_the_seconds_they_equal() -> None:
     hours = 0.55 * Hour
 
