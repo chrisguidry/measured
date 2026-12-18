@@ -3,7 +3,7 @@ from fractions import Fraction
 import pytest
 from hypothesis import HealthCheck, example, given, settings, strategies
 
-from measured import Length, Number, One, Prefix, Unit
+from measured import Area, Length, Number, One, Prefix, Unit
 from measured.hypothesis import base_units, prefixes, units, units_with_symbols
 from measured.iec import Byte
 from measured.si import Gray, Liter, Meter, Second
@@ -113,6 +113,16 @@ def test_repr_roundtrips(unit: Unit) -> None:
 @given(base=base_units())
 def test_base_units_factor_to_themselves(base: Unit) -> None:
     assert base.factors == {base: 1}
+
+
+def test_formatting_a_ratio_preserves_the_dimensions_of_its_factors() -> None:
+    span = Length.unit("ratio span", "ratio-span")
+    pace = Length.unit("ratio pace", "ratio-pace")
+    ratio = (span / pace) ** 2
+
+    assert format(ratio, "/") == "ratio-span²/ratio-pace²"
+    assert (span**2).dimension is Area
+    assert (pace**2).dimension is Area
 
 
 def test_one() -> None:
