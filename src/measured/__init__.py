@@ -171,7 +171,7 @@ from typing import (
 from . import formatting
 from .arithmetic import NUMERIC_CLASSES as NUMERIC_CLASSES
 from .arithmetic import Numeric as Numeric
-from .arithmetic import _add, _div, _mul, _pow, _root, _sub
+from .arithmetic import _add, _div, _hypot, _mul, _pow, _power_term, _root, _sub
 
 if TYPE_CHECKING:  # pragma: no cover
     from pydantic import GetCoreSchemaHandler
@@ -1290,6 +1290,9 @@ class Quantity:
         return NotImplemented
 
     def __pow__(self, power: int) -> "Quantity":
+        # Decimal treats zero to the zeroth power as an invalid operation.
+        if power == 0:
+            return 1 * One
         return Quantity(self.magnitude**power, self.unit**power)
 
     def root(self, degree: int) -> "Quantity":
@@ -1449,6 +1452,11 @@ class Logarithm:
         return _pow(self.base, _div(_mul(magnitude, self._scale), power_ratio))
 
     def _magnitude(self, ratio: Numeric, power_ratio: int = 1) -> Numeric:
+        if isinstance(ratio, Decimal):
+            if ratio <= 0:
+                raise ValueError("math domain error")
+            logarithm = ratio.log10() / Decimal(self.base).log10()
+            return _mul(_div(power_ratio, self._scale), logarithm)
         return _mul(_div(power_ratio, self._scale), math.log(ratio, self.base))
 
 
@@ -1483,7 +1491,7 @@ class LogarithmicUnit:
         True
     """
 
-    _known: ClassVar[Dict[Tuple[Logarithm, Quantity], "LogarithmicUnit"]] = {}
+    _known: ClassVar[Dict[Tuple[Logarithm, Unit, Numeric], "LogarithmicUnit"]] = {}
     _initialized: bool
 
     logarithm: Logarithm
@@ -1498,7 +1506,10 @@ class LogarithmicUnit:
         name: Optional[str] = None,
         symbol: Optional[str] = None,
     ) -> "LogarithmicUnit":
-        key = (logarithm, reference)
+        # Equal temperature readings can have different zeros. A ratio
+        # depends on the reference scale as well as the reference point.
+        reference = reference.unprefixed()
+        key = (logarithm, reference.unit, reference.magnitude)
         if key in cls._known:
             return cls._known[key]
 
@@ -1794,6 +1805,10 @@ class Measurement:
         other_upper = other.measurand + other.uncertainty
         return self_upper >= other_upper
 
+    def _combined_uncertainty(self, other: "Measurement") -> Numeric:
+        interval = conversions.convert_interval(other.uncertainty, self.measurand.unit)
+        return _hypot(self.uncertainty.magnitude, interval.magnitude)
+
     def __add__(self, other: Union["Measurement", Quantity]) -> "Measurement":
         if isinstance(other, Quantity):
             other = Measurement(other, 0)
@@ -1802,8 +1817,7 @@ class Measurement:
             return NotImplemented
 
         measurand = self.measurand + other.measurand
-        uncertainty = (self.uncertainty**2 + other.uncertainty**2).root(2)
-        return Measurement(measurand, uncertainty)
+        return Measurement(measurand, self._combined_uncertainty(other))
 
     __radd__ = __add__
 
@@ -1815,8 +1829,7 @@ class Measurement:
             return NotImplemented
 
         measurand = self.measurand - other.measurand
-        uncertainty = (self.uncertainty**2 + other.uncertainty**2).root(2)
-        return Measurement(measurand, uncertainty)
+        return Measurement(measurand, self._combined_uncertainty(other))
 
     def __rsub__(self, other: Union["Measurement", Quantity]) -> "Measurement":
         if isinstance(other, Quantity):
@@ -1835,7 +1848,7 @@ class Measurement:
             return NotImplemented
 
         measurand = self.measurand * other.measurand
-        uncertainty = math.hypot(
+        uncertainty = _hypot(
             _mul(other.measurand.magnitude, self.uncertainty.magnitude),
             _mul(self.measurand.magnitude, other.uncertainty.magnitude),
         )
@@ -1852,9 +1865,11 @@ class Measurement:
 
         measurand = self.measurand / other.measurand
         divisor = other.measurand.magnitude
-        uncertainty = math.hypot(
-            _div(self.uncertainty.magnitude, divisor),
-            _mul(measurand.magnitude, _div(other.uncertainty.magnitude, divisor)),
+        uncertainty = _hypot(
+            _power_term(1, divisor, -1, self.uncertainty.magnitude),
+            _power_term(
+                self.measurand.magnitude, divisor, -2, other.uncertainty.magnitude
+            ),
         )
         return Measurement(measurand, uncertainty)
 
@@ -1872,13 +1887,16 @@ class Measurement:
             return NotImplemented
 
         measurand = self.measurand**exponent
-        # Constant and linear functions have constant derivatives. Evaluating
-        # x**(n - 1) at zero would divide by zero or raise Decimal(0) to zero.
         if exponent in (0, 1):
-            derivative = exponent
+            uncertainty = _mul(exponent, self.uncertainty.magnitude)
         else:
-            derivative = _mul(exponent, _pow(self.measurand.magnitude, exponent - 1))
-        return Measurement(measurand, _mul(derivative, self.uncertainty.magnitude))
+            uncertainty = _power_term(
+                exponent,
+                self.measurand.magnitude,
+                exponent - 1,
+                self.uncertainty.magnitude,
+            )
+        return Measurement(measurand, uncertainty)
 
 
 def approximately(

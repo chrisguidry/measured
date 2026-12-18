@@ -1,3 +1,4 @@
+from decimal import Decimal
 from math import exp, hypot, log, log10
 from operator import add, sub
 from typing import Callable
@@ -6,11 +7,11 @@ import pytest
 from hypothesis import example, given
 from hypothesis.strategies import floats, integers
 
-from measured import Bel, Level, LogarithmicUnit, Neper, Quantity, Unit
+from measured import Bel, Decibel, Level, LogarithmicUnit, Neper, Quantity, Unit
 from measured.acoustics import dBSPL, dBSWL
 from measured.electronics import dBW
 from measured.music import ConcertPitch
-from measured.si import Hertz, Milli, Pascal, Watt
+from measured.si import Celsius, Hertz, Joule, Kelvin, Milli, Minute, Pascal, Watt
 
 
 @pytest.mark.parametrize(
@@ -126,3 +127,46 @@ def test_pressure_levels_combine_squared_pressures(
 
     assert total.quantify().magnitude == pytest.approx(hypot(a, b), rel=1e-12)
     assert (total - left).quantify().magnitude == pytest.approx(b, rel=1e-10)
+
+
+def test_logarithmic_references_keep_the_zero_of_their_scale() -> None:
+    celsius = Decibel[1 * Celsius]
+    kelvin = Decibel[274.15 * Kelvin]
+    temperature = 2 * Celsius
+
+    assert temperature.level(kelvin).magnitude == pytest.approx(
+        10 * log10(275.15 / 274.15)
+    )
+    assert temperature.level(celsius).magnitude == pytest.approx(10 * log10(2))
+
+
+def test_equivalent_power_units_can_have_distinct_logarithmic_aliases() -> None:
+    per_minute = Decibel[60 * Joule / Minute].alias("dB60", "dB60")
+
+    assert per_minute.reference.unit is Joule / Minute
+    assert per_minute.symbol == "dB60"
+    assert dBW.reference.unit is Watt
+    assert Decibel[1000 * (Milli * Watt)] is dBW
+
+
+@given(exponent=integers(-12, 12))
+@example(exponent=1)
+def test_decimal_decibels_quantify_to_powers_of_ten(exponent: int) -> None:
+    power = (Decimal(10 * exponent) * dBW).quantify()
+
+    assert isinstance(power.magnitude, Decimal)
+    assert power.magnitude == Decimal(10) ** exponent
+
+
+@pytest.mark.parametrize("watts", ["1e-500", "1e500", "1.000000000000000001"])
+def test_decimal_power_levels_retain_the_reference_precision(watts: str) -> None:
+    power = Decimal(watts)
+    level = (power * Watt).level(dBW)
+
+    assert level.magnitude == 10 * power.log10()
+
+
+@pytest.mark.parametrize("watts", [Decimal("-1"), Decimal("0")])
+def test_decimal_power_level_needs_a_positive_ratio(watts: Decimal) -> None:
+    with pytest.raises(ValueError, match="math domain error"):
+        (watts * Watt).level(dBW)
