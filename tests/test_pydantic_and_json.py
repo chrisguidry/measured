@@ -5,11 +5,14 @@ from typing import AsyncGenerator, Generator, List, Optional
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from pydantic import BaseModel
+from hypothesis import example, given
+from pydantic import BaseModel, TypeAdapter
 
 import measured.json
 from measured import Dimension, Length, Prefix, Quantity, Unit
-from measured.si import Kilo, Meter
+from measured.hypothesis import prefixes, units
+from measured.si import Centi, Day, Gram, Kilo, Meter, Milli, Second
+from measured.us import Inch
 
 
 def test_dimension_json_roundtrips_without_codecs() -> None:
@@ -52,6 +55,41 @@ def test_unit_json_roundtrips(codecs_installed: None) -> None:
 
 def test_quantity_json_roundtrips(codecs_installed: None) -> None:
     assert json.loads(json.dumps(5 * Kilo * Meter)) == 5 * Kilo * Meter
+
+
+@given(prefix=prefixes(), unit=units())
+@example(prefix=Centi, unit=Day)
+@example(prefix=Milli, unit=Inch)
+@example(prefix=Kilo, unit=Gram)
+@example(prefix=Kilo, unit=Meter**2)
+@example(prefix=Prefix(2, 2) / Prefix(4, 1), unit=Meter)
+def test_quantity_json_preserves_unit_identity(prefix: Prefix, unit: Unit) -> None:
+    quantity = Decimal("1.234") * (prefix * unit)
+    payload = json.dumps(quantity, cls=measured.json.MeasuredJSONEncoder)
+    restored = json.loads(payload, cls=measured.json.MeasuredJSONDecoder)
+
+    assert restored.unit is quantity.unit
+    assert restored.magnitude == quantity.magnitude
+
+
+@pytest.mark.parametrize("unit", [Kilo * Meter, Meter / Second, (Kilo * Meter) ** 2])
+def test_quantity_json_keeps_unambiguous_unit_strings(unit: Unit) -> None:
+    payload = json.dumps(3 * unit, cls=measured.json.MeasuredJSONEncoder)
+    assert json.loads(payload)["unit"] == str(unit)
+
+
+@pytest.mark.parametrize("unit", [Kilo * Meter, Meter / Second, Kilo * Meter**2])
+def test_pydantic_unit_roundtrip(unit: Unit) -> None:
+    adapter = TypeAdapter(Unit)
+    assert adapter.validate_json(adapter.dump_json(unit)) is unit
+
+
+def test_pydantic_quantity_preserves_ambiguous_unit() -> None:
+    adapter = TypeAdapter(Quantity)
+    unit = Centi * Day
+    restored = adapter.validate_json(adapter.dump_json(3 * unit))
+    assert restored.unit is unit
+    assert restored.magnitude == 3
 
 
 class ExampleModel(BaseModel):

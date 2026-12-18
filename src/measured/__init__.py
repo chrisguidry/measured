@@ -773,29 +773,55 @@ class Unit:
     # JSON support
 
     def __json__(self) -> Dict[str, Any]:
-        prefix, factors = self._build_key(self.prefix, self.factors)
         return {
             "__measured__": "Unit",
             "name": self.name,
             "symbol": self.symbol,
-            "dimension": {"__measured__": "Dimension", **self.dimension.__json__()},
-            "prefix": (
-                {"__measured__": "Prefix", **prefix.__json__()}
-                if prefix.quantify() != 1
-                else None
+            "dimension": self.dimension.__json__(),
+            "prefix": self.prefix.__json__()
+            if self.prefix is not IdentityPrefix
+            else None,
+            "factors": (
+                None
+                if self.factors == {self: 1}
+                else [(unit.__json__(), power) for unit, power in self.factors.items()]
             ),
-            "factors": None if factors == ((self, 1),) else factors,
         }
+
+    def _quantity_json_unit(self) -> Union[str, Dict[str, Any]]:
+        from .parsing import ParseError
+
+        # A prefix and symbol can spell a different unit, as in centi-day and
+        # candela. Keep the short form only when the parser agrees.
+        spelling = str(self)
+        try:
+            # ASCII letters always form a single symbol in the unit grammar.
+            parsed = (
+                Unit.resolve_symbol(spelling)
+                if spelling.isascii() and spelling.isalpha()
+                else Unit.parse(spelling)
+            )
+        except (ParseError, KeyError):
+            return self.__json__()
+        return spelling if parsed is self else self.__json__()
 
     @classmethod
     def __from_json__(cls, json_object: Dict[str, Any]) -> "Unit":
         if not json_object["factors"]:
             return cls._by_name[json_object["name"]]
 
-        prefix = json_object["prefix"] or Prefix(0, 0)
-        factors = dict(json_object["factors"])
-        dimension = json_object["dimension"]
-        return Unit(prefix, factors, dimension)
+        # JSON object hooks decode nested values before their parents. Pydantic
+        # passes the same values as dictionaries.
+        prefix = json_object["prefix"] or IdentityPrefix
+        if isinstance(prefix, dict):
+            prefix = Prefix.__from_json__(prefix)
+
+        unit = One
+        for factor, power in json_object["factors"]:
+            if isinstance(factor, dict):
+                factor = cls.__from_json__(factor)
+            unit *= factor**power
+        return prefix * unit
 
     # Pydantic support
 
@@ -1113,7 +1139,7 @@ class Quantity:
         return {
             "__measured__": "Quantity",
             "magnitude": magnitude,
-            "unit": str(self.unit),
+            "unit": self.unit._quantity_json_unit(),
         }
 
     @classmethod
@@ -1121,7 +1147,10 @@ class Quantity:
         magnitude = json_object["magnitude"]
         if isinstance(magnitude, str):
             magnitude = Decimal(magnitude)
-        return Quantity(magnitude, json_object["unit"])
+        unit = json_object["unit"]
+        if isinstance(unit, dict):
+            unit = Unit.__from_json__(unit)
+        return Quantity(magnitude, unit)
 
     # Pydantic support
 
