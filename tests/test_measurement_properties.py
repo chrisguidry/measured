@@ -1,5 +1,5 @@
-from decimal import Decimal
-from math import hypot
+from decimal import Decimal, localcontext
+from math import hypot, isnan
 from operator import add, mul, sub, truediv
 from typing import Callable
 
@@ -207,28 +207,7 @@ def test_combining_unbounded_decimal_errors(
     assert combine(length, length).uncertainty.magnitude == Decimal("Infinity")
 
 
-@pytest.mark.parametrize(
-    "exponent",
-    [
-        0,
-        pytest.param(
-            500,
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="Converting both operands to float divides infinity by infinity",
-            ),
-        ),
-        pytest.param(
-            -500,
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=ZeroDivisionError,
-                reason="Converting the Decimal measurand to float rounds it to zero",
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("exponent", [0, 500, -500])
 @given(value=integers(2, 100), error=integers(1, 10))
 @example(value=2, error=1)
 def test_decimal_uncertainty_ratio_is_independent_of_scale(
@@ -238,6 +217,31 @@ def test_decimal_uncertainty_ratio_is_independent_of_scale(
     length = Measurement((value * scale) * Meter, error * scale)
 
     assert length.uncertainty_ratio == pytest.approx(error / value, rel=1e-15, abs=0)
+
+
+@pytest.mark.parametrize("exponent", [0, 500, -500, 500_000, -500_000])
+def test_uncertainty_ratio_keeps_float_precision_in_a_decimal_context(
+    exponent: int,
+) -> None:
+    scale = Decimal(10) ** exponent
+    length = Measurement((3 * scale) * Meter, scale)
+
+    with localcontext() as context:
+        context.prec = 2
+        assert length.uncertainty_ratio == 1 / 3
+
+
+def test_zero_measurand_has_no_uncertainty_ratio() -> None:
+    length = Measurement(Decimal(0) * Meter, Decimal(0))
+
+    with pytest.raises(ZeroDivisionError):
+        _ = length.uncertainty_ratio
+
+
+def test_infinite_uncertainty_over_an_infinite_measurand_is_indeterminate() -> None:
+    length = Measurement(Decimal("Infinity") * Meter, Decimal("Infinity"))
+
+    assert isnan(length.uncertainty_ratio)
 
 
 @given(

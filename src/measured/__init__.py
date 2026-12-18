@@ -148,9 +148,10 @@ Attributes: Logarithms
 
 import math
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from functools import lru_cache, total_ordering
 from importlib.metadata import version
+from sys import float_info
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -1448,8 +1449,21 @@ class Logarithm:
     def _scale(self) -> Numeric:
         return _mul(Logarithm(self.base)._power_exponent, self.prefix.quantify())
 
-    def _ratio(self, magnitude: Numeric, power_ratio: int = 1) -> Numeric:
-        return _pow(self.base, _div(_mul(magnitude, self._scale), power_ratio))
+    def _value(
+        self, magnitude: Numeric, reference: Numeric, power_ratio: int
+    ) -> Numeric:
+        if isinstance(reference, Decimal):
+            magnitude = Decimal(str(magnitude))
+        exponent = _div(_mul(magnitude, self._scale), power_ratio)
+        # Fold the reference into the exponent only when the ratio would
+        # leave the normal float range. A zero level should give the exact
+        # reference without a trip through its logarithm.
+        if isinstance(exponent, float) and abs(
+            exponent * math.log(self.base)
+        ) > -math.log(float_info.min):
+            exponent += math.log(reference, self.base)
+            return self.base**exponent
+        return _mul(reference, _pow(self.base, exponent))
 
     def _magnitude(self, ratio: Numeric, power_ratio: int = 1) -> Numeric:
         if isinstance(ratio, Decimal):
@@ -1458,6 +1472,45 @@ class Logarithm:
             logarithm = ratio.log10() / Decimal(self.base).log10()
             return _mul(_div(power_ratio, self._scale), logarithm)
         return _mul(_div(power_ratio, self._scale), math.log(ratio, self.base))
+
+    def _combine(self, left: Numeric, right: Numeric, *, subtract: bool) -> Numeric:
+        # Factor out the larger power so only the gap needs exponentiating.
+        # Equal infinite levels have a zero gap, but infinity minus
+        # infinity would produce NaN or raise InvalidOperation.
+        if left == right:
+            gap = (
+                Decimal(0)
+                if isinstance(left, Decimal) or isinstance(right, Decimal)
+                else 0
+            )
+        else:
+            gap = _sub(right, left)
+        if (self.base > 1 and gap > 0) or (self.base < 1 and gap < 0):
+            if subtract:
+                raise ValueError("math domain error")
+            left, gap = right, -gap
+
+        if isinstance(gap, Decimal):
+            exponent = Decimal(_mul(gap, self._scale))
+            # Decimal has no expm1. Allow one extra working precision for
+            # cancellation. Below that scale the linear term suffices.
+            with localcontext() as context:
+                precision = context.prec + 4
+                context.prec = 2 * precision
+                if subtract and exponent.adjusted() < -precision:
+                    power = -exponent * Decimal(self.base).ln()
+                else:
+                    ratio = Decimal(self.base) ** exponent
+                    power = 1 - ratio if subtract else 1 + ratio
+            return _add(left, self._magnitude(power))
+
+        scale = float(self._scale) * math.log(self.base)
+        # expm1 keeps the remainder when two powers are nearly equal.
+        if subtract:
+            adjustment = math.log(-math.expm1(gap * scale))
+        else:
+            adjustment = math.log1p(math.exp(gap * scale))
+        return float(left) + adjustment / scale
 
 
 class LogarithmicUnit:
@@ -1560,8 +1613,22 @@ class LogarithmicUnit:
     __rmul__ = __mul__
 
     def level(self, quantity: Quantity) -> "Level":
-        ratio = quantity.in_unit(self.reference.unit) / self.reference
-        magnitude = self.logarithm._magnitude(ratio.magnitude, self.power_ratio)
+        reading = quantity.in_unit(self.reference.unit).magnitude
+        reference = self.reference.magnitude
+        try:
+            ratio = _div(reading, reference)
+        except OverflowError:
+            # Dividing integers raises where float division returns infinity.
+            ratio = math.inf
+        if isinstance(ratio, float) and (
+            abs(ratio) < float_info.min or math.isinf(ratio)
+        ):
+            magnitude = _sub(
+                self.logarithm._magnitude(reading, self.power_ratio),
+                self.logarithm._magnitude(reference, self.power_ratio),
+            )
+        else:
+            magnitude = self.logarithm._magnitude(ratio, self.power_ratio)
         return Level(magnitude, self)
 
 
@@ -1591,8 +1658,11 @@ class Level:
 
     def quantify(self) -> Quantity:
         """Converts this Level into a Quantity of the reference unit"""
-        ratio = self.unit.logarithm._ratio(self.magnitude, self.unit.power_ratio)
-        return ratio * self.unit.reference
+        reference = self.unit.reference
+        value = self.unit.logarithm._value(
+            self.magnitude, reference.magnitude, self.unit.power_ratio
+        )
+        return Quantity(value, reference.unit)
 
     def __add__(self, other: "Level") -> "Level":
         """Add powers, so independent fields combine in quadrature."""
@@ -1600,16 +1670,16 @@ class Level:
             return NotImplemented
 
         log = self.unit.logarithm
-        power = _add(log._ratio(self.magnitude), log._ratio(other.magnitude))
-        return Level(log._magnitude(power), self.unit)
+        magnitude = log._combine(self.magnitude, other.magnitude, subtract=False)
+        return Level(magnitude, self.unit)
 
     def __sub__(self, other: "Level") -> "Level":
         if not isinstance(other, Level) or other.unit != self.unit:
             return NotImplemented
 
         log = self.unit.logarithm
-        power = _sub(log._ratio(self.magnitude), log._ratio(other.magnitude))
-        return Level(log._magnitude(power), self.unit)
+        magnitude = log._combine(self.magnitude, other.magnitude, subtract=True)
+        return Level(magnitude, self.unit)
 
     def __mul__(self, other: Numeric) -> "Level":
         if isinstance(other, NUMERIC_CLASSES):
@@ -1718,7 +1788,17 @@ class Measurement:
     @property
     def uncertainty_ratio(self) -> float:
         """The uncertainty, expressed as a fraction of the magnitude of the measurand"""
-        return float(self.uncertainty.magnitude) / float(self.measurand.magnitude)
+        error = self.uncertainty.magnitude
+        value = self.measurand.magnitude
+        if not value:
+            raise ZeroDivisionError("float division by zero")
+        if isinstance(error, Decimal) or isinstance(value, Decimal):
+            # The result is a float. Keep guard digits until the scale cancels
+            # and allow nonfinite quotients even if the caller traps them.
+            with localcontext(prec=2 * float_info.dig) as context:
+                context.clear_traps()
+                return float(Decimal(error) / Decimal(value))
+        return float(_div(error, value))
 
     @property
     def uncertainty_percent(self) -> float:
