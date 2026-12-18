@@ -1,3 +1,5 @@
+from decimal import Decimal
+from fractions import Fraction
 from math import lcm, pi
 
 import pytest
@@ -21,7 +23,7 @@ from measured.si import (
     Radian,
     Second,
 )
-from measured.us import Fahrenheit, Foot, Inch, Mile, Yard
+from measured.us import Acre, AcreFoot, Fahrenheit, Foot, Gallon, Inch, Mile, Yard
 
 
 @given(n=integers(), unit=base_units())
@@ -289,13 +291,50 @@ def test_cancellation_with_independent_lengths(
     assert (1 * One).in_unit(ratio).magnitude == 6**-power
 
 
-def test_registered_conversion_between_areas_in_a_rate() -> None:
-    step = Length.unit("isolated step", "isolated-step")
-    lap = Length.unit("isolated lap", "isolated-lap")
-    (lap**2).equals(9 * step**2)
+@pytest.fixture(scope="module")
+def independent_squares() -> tuple[Unit, Unit]:
+    large = Length.unit("large edge", "large-edge") ** 2
+    small = Length.unit("small edge", "small-edge") ** 2
+    large.equals(9 * small)
+    return large, small
 
-    assert (1 * lap**2).in_unit(step**2).magnitude == 9
-    assert (1 * lap**2 / Second).in_unit(step**2 / Second).magnitude == 9
+
+def test_registered_conversion_between_areas_in_a_rate(
+    independent_squares: tuple[Unit, Unit],
+) -> None:
+    large, small = independent_squares
+
+    assert (1 * large).in_unit(small).magnitude == 9
+    assert (1 * large / Second).in_unit(small / Second).magnitude == 9
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=ConversionNotFound,
+    reason="Raising both areas to a power loses their registered conversion",
+)
+@given(power=integers(2, 5))
+@example(power=2)
+def test_powers_of_a_registered_area_ratio(
+    independent_squares: tuple[Unit, Unit], power: int
+) -> None:
+    large, small = independent_squares
+    assert (1 * large**power).in_unit(small**power).magnitude == 9**power
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=ConversionNotFound,
+    reason="Changing the time unit loses the registered conversion between areas",
+)
+@given(n=integers(1, 10**50), power=integers(1, 3))
+@example(n=1, power=1)
+def test_registered_area_ratio_combines_with_a_time_conversion(
+    independent_squares: tuple[Unit, Unit], n: int, power: int
+) -> None:
+    large, small = independent_squares
+    rate = n * large / Second**power
+    assert rate.in_unit(small / Minute**power).magnitude == n * 9 * 60**power
 
 
 def test_partial_conversion_still_fails_on_a_second_attempt(
@@ -308,3 +347,49 @@ def test_partial_conversion_still_fails_on_a_second_attempt(
         distance.in_unit(Inch**2)
     with pytest.raises(ConversionNotFound):
         distance.in_unit(Inch**2)
+
+
+@pytest.fixture(scope="module")
+def millimeter_alias() -> Unit:
+    unit = Length.unit("test millimeter", "test-mm")
+    unit.equals(1 * (Milli * Meter))
+    return unit
+
+
+@given(n=integers(-(10**25), 10**25))
+def test_millimeter_definition_preserves_decimal_counts(
+    millimeter_alias: Unit, n: int
+) -> None:
+    assert (Decimal(n) * millimeter_alias).in_unit(Milli * Meter).magnitude == n
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="Defining a unit as one millimeter rounds the ratio through float meters",
+)
+@given(n=integers(1, 1_000_000))
+@example(n=9)
+def test_defining_a_unit_by_a_submultiple_preserves_counts(
+    millimeter_alias: Unit, n: int
+) -> None:
+    assert (n * millimeter_alias).in_unit(Milli * Meter).magnitude == n
+
+
+@given(n=integers(-(10**50), 10**50), power=integers(-4, 4))
+def test_temperature_intervals_in_powers_of_compound_units(n: int, power: int) -> None:
+    source = (AcreFoot / Acre / Fahrenheit) ** power
+    target = (Meter / Kelvin) ** power
+    ratio = (Fraction(3048, 10000) * Fraction(9, 5)) ** power
+    reading = (n * ratio.denominator) * source
+
+    assert reading.in_unit(target).magnitude == n * ratio.numerator
+
+
+@given(n=integers(-(10**50), 10**50))
+def test_volume_per_area_converts_to_depth_in_a_rate(n: int) -> None:
+    square_inches_per_acre = 43560 * 12**2
+    ratio = Fraction(231, square_inches_per_acre) * Fraction(254, 10) / 3600
+    rate = (n * ratio.denominator) * Gallon / Acre / Hour
+
+    assert rate.in_unit((Milli * Meter) / Second).magnitude == n * ratio.numerator

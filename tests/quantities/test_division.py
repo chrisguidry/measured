@@ -1,9 +1,12 @@
+from math import ldexp
+
 import pytest
 from hypothesis import assume, example, given
+from hypothesis.strategies import integers
 
 from measured import Length, One, Quantity, Unit
 from measured.hypothesis import magnitudes, quantities, units
-from measured.si import Meter
+from measured.si import Meter, Second
 
 
 def test_scalar_division_precedes_multiplication_by_a_unit() -> None:
@@ -38,3 +41,28 @@ def test_dividing_a_scalar_by_a_quantity_inverts_the_unit(
 ) -> None:
     assume(divisor.magnitude != 0)
     assert (scalar / divisor).unit == One / divisor.unit
+
+
+@given(distance_power=integers(0, 1023), duration_power=integers(0, 1023))
+@example(distance_power=1023, duration_power=512)
+def test_division_of_exact_powers_of_two(
+    distance_power: int, duration_power: int
+) -> None:
+    distance = 2**distance_power * Meter
+    duration = 2.0**duration_power * Second
+
+    assert (distance / duration).magnitude == ldexp(1, distance_power - duration_power)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=OverflowError,
+    reason="Python converts the integer dividend to float before dividing by a float",
+)
+@given(exponent=integers(1024, 1535))
+@example(exponent=1024)
+def test_division_when_only_the_quotient_fits_in_a_float(exponent: int) -> None:
+    distance = 2**exponent * Meter
+    duration = 2.0**512 * Second
+
+    assert (distance / duration).magnitude == ldexp(1, exponent - 512)

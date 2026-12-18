@@ -1,5 +1,5 @@
 from decimal import Decimal
-from math import exp, hypot, log, log10
+from math import exp, expm1, hypot, log, log10
 from operator import add, sub
 from typing import Callable
 
@@ -170,3 +170,111 @@ def test_decimal_power_levels_retain_the_reference_precision(watts: str) -> None
 def test_decimal_power_level_needs_a_positive_ratio(watts: Decimal) -> None:
     with pytest.raises(ValueError, match="math domain error"):
         (watts * Watt).level(dBW)
+
+
+@pytest.mark.parametrize(
+    "center",
+    [
+        0,
+        pytest.param(
+            4000,
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=OverflowError,
+                reason="Each power overflows before the levels can be added",
+            ),
+        ),
+        pytest.param(
+            -4000,
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=ValueError,
+                reason="Both powers underflow and level addition takes the log of zero",
+            ),
+        ),
+    ],
+)
+@given(shift=integers(-500, 500))
+@example(shift=0)
+def test_adding_equal_levels_doubles_the_power(center: int, shift: int) -> None:
+    db = float(center + shift)
+    level = db * dBW
+
+    assert (level + level).magnitude == pytest.approx(db + 10 * log10(2), abs=1e-10)
+
+
+@pytest.mark.parametrize(
+    "gap",
+    [
+        1.0,
+        pytest.param(
+            2.0**-40,
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=AssertionError,
+                reason="Subtracting nearly equal powers loses significant digits",
+            ),
+        ),
+    ],
+)
+@given(db=integers(-3000, 3000))
+@example(db=0)
+@example(db=3000)
+def test_subtracting_power_levels_depends_on_the_gap(db: int, gap: float) -> None:
+    # The inputs differ by exactly gap. expm1 keeps the fraction left over
+    # when the power ratio is close to one.
+    fraction = -expm1(-gap * log(10) / 10)
+    remainder = db * dBW - (db - gap) * dBW
+
+    assert remainder.magnitude == pytest.approx(db + 10 * log10(fraction), abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    "scale",
+    [
+        1e-300,
+        1.0,
+        pytest.param(
+            1e297,
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=AssertionError,
+                reason="The ratio to one picowatt overflows before taking the logarithm",
+            ),
+        ),
+    ],
+)
+@given(multiplier=floats(1, 10))
+@example(multiplier=1.0)
+def test_sound_power_level_uses_a_picowatt_reference(
+    scale: float, multiplier: float
+) -> None:
+    watts = scale * multiplier
+    level = (watts * Watt).level(dBSWL)
+
+    assert level.magnitude == pytest.approx(10 * log10(watts) + 120, abs=1e-10)
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        -3000,
+        0,
+        pytest.param(
+            3090,
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=OverflowError,
+                reason="The power ratio overflows before scaling by one picowatt",
+            ),
+        ),
+    ],
+)
+@given(shift=integers(0, 100))
+@example(shift=0)
+def test_sound_power_in_watts(base: int, shift: int) -> None:
+    db = base + shift
+
+    assert (db * dBSWL).quantify().magnitude == pytest.approx(
+        10.0 ** ((db - 120) / 10), rel=1e-12, abs=0
+    )

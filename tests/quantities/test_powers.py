@@ -1,3 +1,6 @@
+from decimal import Decimal, localcontext
+from math import ldexp
+
 import pytest
 from hypothesis import example, given
 from hypothesis.strategies import integers, sampled_from
@@ -62,3 +65,60 @@ def test_root_rejects_large_odd_exponent() -> None:
 def test_root_rejects_fractional_numerator_exponents() -> None:
     with pytest.raises(FractionalDimensionError):
         (Meter * Foot).root(2)
+
+
+@given(exponent=integers(-537, 511))
+@example(exponent=-537)
+@example(exponent=511)
+def test_square_root_of_an_exact_binary_square(exponent: int) -> None:
+    area = ldexp(1, 2 * exponent) * Meter**2
+
+    assert area.root(2).magnitude == ldexp(1, exponent)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=OverflowError,
+    reason="Python converts the integer area to float before taking the square root",
+)
+@given(exponent=integers(512, 1023))
+@example(exponent=512)
+def test_square_root_when_only_the_root_fits_in_a_float(exponent: int) -> None:
+    side = 2**exponent
+    area = side**2 * Meter**2
+
+    assert area.root(2).magnitude == side
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="Rounding one third to two digits changes the cube root of 64 to 3.9",
+)
+def test_exact_cube_root_at_decimal_precision() -> None:
+    volume = Decimal(64) * Meter**3
+
+    with localcontext() as context:
+        context.prec = 2
+        assert volume.root(3).magnitude == 4
+
+
+@given(exponent=integers(0, 1023))
+@example(exponent=1023)
+def test_reciprocal_of_an_exact_power_of_two(exponent: int) -> None:
+    length = 2**exponent * Meter
+
+    assert (length**-1).magnitude == ldexp(1, -exponent)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=OverflowError,
+    reason="Python converts the integer base to float before taking its reciprocal",
+)
+@given(exponent=integers(1024, 1074))
+@example(exponent=1024)
+def test_reciprocal_when_only_the_result_fits_in_a_float(exponent: int) -> None:
+    length = 2**exponent * Meter
+
+    assert (length**-1).magnitude == ldexp(1, -exponent)

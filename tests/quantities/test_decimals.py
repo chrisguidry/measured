@@ -1,7 +1,8 @@
 from decimal import Decimal, localcontext
 from fractions import Fraction
+from math import ldexp
 
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis.strategies import decimals, integers
 
 from measured import Length, Quantity, approximately
@@ -88,6 +89,37 @@ def test_decimal_scaling_uses_the_reading_of_the_float_factor() -> None:
     assert (length * (1 / 3)).magnitude == Decimal(1)
     assert (length / 0.1).magnitude == Decimal(30)
     assert (length / (1 / 3)).magnitude == Decimal(9)
+
+
+@given(
+    meters=integers(-(10**40), 10**40),
+    frames=integers(1, 10_000),
+    precision=integers(2, 60),
+)
+@example(meters=1, frames=7, precision=28)
+def test_speed_over_fractional_seconds_rounds_only_once(
+    meters: int, frames: int, precision: int
+) -> None:
+    distance = Decimal(meters) * Meter
+    duration = (frames / 60) * Second
+
+    with localcontext() as context:
+        context.prec = precision
+        speed = distance / duration
+
+        assert speed.unit == Meter / Second
+        assert speed.magnitude == Decimal(meters * 60) / frames
+
+
+@given(steps=integers(1, 2**52 - 1))
+@example(steps=1)
+@example(steps=2**52 - 1)
+def test_decimal_scaling_preserves_every_subnormal_step(steps: int) -> None:
+    length = ldexp(steps, -1074) * Meter
+    scale = Decimal(2**1074)
+
+    assert (length * scale).magnitude == steps
+    assert (scale * length).magnitude == steps
 
 
 def test_decimal_definition_retains_all_digits_through_cancellation() -> None:

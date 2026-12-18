@@ -9,6 +9,7 @@ from hypothesis.strategies import integers, one_of
 
 from measured import Measurement, One, Quantity
 from measured.si import Celsius, Kelvin, Meter, Second
+from measured.us import Fahrenheit
 
 values = integers(-100, 100)
 nonzero = one_of(integers(-100, -1), integers(1, 100))
@@ -204,3 +205,84 @@ def test_combining_unbounded_decimal_errors(
     length = Measurement(1 * Meter, Decimal("Infinity"))
 
     assert combine(length, length).uncertainty.magnitude == Decimal("Infinity")
+
+
+@pytest.mark.parametrize(
+    "exponent",
+    [
+        0,
+        pytest.param(
+            500,
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=AssertionError,
+                reason="Converting both operands to float divides infinity by infinity",
+            ),
+        ),
+        pytest.param(
+            -500,
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=ZeroDivisionError,
+                reason="Converting the Decimal measurand to float rounds it to zero",
+            ),
+        ),
+    ],
+)
+@given(value=integers(2, 100), error=integers(1, 10))
+@example(value=2, error=1)
+def test_decimal_uncertainty_ratio_is_independent_of_scale(
+    exponent: int, value: int, error: int
+) -> None:
+    scale = Decimal(10) ** exponent
+    length = Measurement((value * scale) * Meter, error * scale)
+
+    assert length.uncertainty_ratio == pytest.approx(error / value, rel=1e-15, abs=0)
+
+
+@given(
+    exponent=integers(-300, 300),
+    x=values,
+    y=nonzero,
+    dx=uncertainties,
+    dy=uncertainties,
+)
+@example(exponent=300, x=1, y=1, dx=3, dy=4)
+@example(exponent=-300, x=1, y=1, dx=3, dy=4)
+def test_rescaling_both_measurements_preserves_quotient_uncertainty(
+    exponent: int, x: int, y: int, dx: int, dy: int
+) -> None:
+    scale = 10.0**exponent
+    distance = Measurement((x * scale) * Meter, dx * scale)
+    duration = Measurement((y * scale) * Second, dy * scale)
+    speed = distance / duration
+
+    assert speed.uncertainty.magnitude == pytest.approx(
+        hypot(dx / y, x * dy / y**2), rel=1e-14, abs=0
+    )
+
+
+@given(x=integers(-40, 100), dx=uncertainties, dy=uncertainties, offset=values)
+@example(x=0, dx=1, dy=1, offset=10)
+@example(x=0, dx=1, dy=1, offset=11)
+def test_temperature_intervals_overlap_across_scales(
+    x: int, dx: int, dy: int, offset: int
+) -> None:
+    celsius = Measurement((5 * x) * Celsius, 5 * dx)
+    fahrenheit = Measurement((9 * x + 32 + offset) * Fahrenheit, dy)
+    overlap = abs(offset) <= 9 * dx + dy
+
+    assert (celsius == fahrenheit) == overlap
+    assert (fahrenheit == celsius) == overlap
+
+
+@pytest.mark.parametrize("combine", [add, sub])
+@given(exponent=integers(-500, 500))
+def test_temperature_uncertainties_scale_without_the_offset(
+    combine: Callable[[Measurement, Measurement], Measurement], exponent: int
+) -> None:
+    scale = Decimal(10) ** exponent
+    celsius = Measurement(20 * Celsius, 3 * scale)
+    fahrenheit = Measurement(68 * Fahrenheit, Decimal("7.2") * scale)
+
+    assert combine(celsius, fahrenheit).uncertainty.magnitude == 5 * scale
