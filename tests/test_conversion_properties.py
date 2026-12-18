@@ -4,10 +4,11 @@ import pytest
 from hypothesis import assume, example, given
 from hypothesis.strategies import floats, integers, sampled_from
 
-from measured import Area, Length, Unit
+from measured import Area, Frequency, Length, One, Unit
 from measured.conversions import ConversionNotFound
 from measured.hypothesis import base_units, units
 from measured.iec import Bit, Byte, Kibi, Mebi
+from measured.metric import Fresnel
 from measured.si import (
     Celsius,
     Degree,
@@ -242,3 +243,68 @@ def test_lengths_pair_only_with_convertible_lengths() -> None:
 
     assert (1 * Foot / span).in_unit(Inch / smoot).magnitude == 24
     assert (1 * Foot * span).in_unit(smoot * Inch).magnitude == 6
+
+
+@given(power=integers(-3, 3))
+@example(power=1)
+@example(power=-1)
+def test_named_frequency_cancels_with_time(power: int) -> None:
+    unit = (Fresnel * Minute) ** power
+
+    assert (1 * unit).in_unit(One).magnitude == (60 * 10**12) ** power
+    assert (1 * One).in_unit(unit).magnitude == (60 * 10**12) ** -power
+
+
+def test_named_frequency_in_a_rate() -> None:
+    rate = 1 * Fresnel * Meter
+
+    assert rate.in_unit(Meter / Second).magnitude == 10**12
+    assert (10**12 * Meter / Second).in_unit(rate.unit).magnitude == 1
+
+
+def test_unrelated_frequency_cannot_cancel_with_time() -> None:
+    frequency = Frequency.unit("isolated frequency", "isolated-frequency")
+
+    with pytest.raises(ConversionNotFound):
+        (1 * frequency * Second).in_unit(One)
+
+
+@pytest.fixture(scope="module")
+def independent_lengths() -> tuple[Unit, Unit]:
+    span = Length.unit("independent span", "independent-span")
+    smoot = Length.unit("independent smoot", "independent-smoot")
+    smoot.equals(2 * span)
+    return span, smoot
+
+
+@given(power=integers(-3, 3))
+@example(power=1)
+def test_cancellation_with_independent_lengths(
+    independent_lengths: tuple[Unit, Unit], power: int
+) -> None:
+    span, smoot = independent_lengths
+    ratio = (Foot * span / smoot / Inch) ** power
+
+    assert (1 * ratio).in_unit(One).magnitude == 6**power
+    assert (1 * One).in_unit(ratio).magnitude == 6**-power
+
+
+def test_registered_conversion_between_areas_in_a_rate() -> None:
+    step = Length.unit("isolated step", "isolated-step")
+    lap = Length.unit("isolated lap", "isolated-lap")
+    (lap**2).equals(9 * step**2)
+
+    assert (1 * lap**2).in_unit(step**2).magnitude == 9
+    assert (1 * lap**2 / Second).in_unit(step**2 / Second).magnitude == 9
+
+
+def test_partial_conversion_still_fails_on_a_second_attempt(
+    independent_lengths: tuple[Unit, Unit],
+) -> None:
+    span, _ = independent_lengths
+    distance = 1 * Foot * span
+
+    with pytest.raises(ConversionNotFound):
+        distance.in_unit(Inch**2)
+    with pytest.raises(ConversionNotFound):
+        distance.in_unit(Inch**2)
