@@ -1,4 +1,4 @@
-from math import exp, log, log10
+from math import exp, hypot, log, log10
 from operator import add, sub
 from typing import Callable
 
@@ -10,7 +10,7 @@ from measured import Bel, Level, LogarithmicUnit, Neper, Quantity, Unit
 from measured.acoustics import dBSPL, dBSWL
 from measured.electronics import dBW
 from measured.music import ConcertPitch
-from measured.si import Hertz, Pascal, Watt
+from measured.si import Hertz, Milli, Pascal, Watt
 
 
 @pytest.mark.parametrize(
@@ -34,15 +34,9 @@ def test_level_round_trip(
 power_units = [
     pytest.param(dBW, id="dBW"),
     pytest.param(dBSWL, id="dBSWL"),
-    pytest.param(
-        Bel[1 * Watt],
-        id="bel",
-        marks=pytest.mark.xfail(
-            strict=True,
-            raises=AssertionError,
-            reason="Level arithmetic returns a decibel magnitude for a result in bels",
-        ),
-    ),
+    pytest.param(Bel[1 * Watt], id="bel"),
+    pytest.param(Neper[1 * Watt], id="neper"),
+    pytest.param((Milli * Neper)[1 * Watt], id="millineper"),
 ]
 watts = floats(0.01, 1000)
 
@@ -82,14 +76,6 @@ def test_an_octave_doubles_the_frequency(semitones: float) -> None:
 
 # A neper measures the log of a field ratio, or half the log of a power ratio.
 # NIST SP 811 §8.7 https://www.nist.gov/pml/special-publication-811/nist-guide-si-chapter-8
-neper_scale = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The neper scale is off by a factor of two for power and field ratios",
-)
-
-
-@neper_scale
 @pytest.mark.parametrize(
     "unit, factor", [(Pascal, 1), (Watt, 2)], ids=["pressure", "power"]
 )
@@ -101,7 +87,6 @@ def test_quantity_to_nepers(unit: Unit, factor: int, ratio: float) -> None:
     assert level.magnitude == pytest.approx(log(ratio) / factor, rel=1e-12)
 
 
-@neper_scale
 @pytest.mark.parametrize(
     "unit, factor", [(Pascal, 1), (Watt, 2)], ids=["pressure", "power"]
 )
@@ -115,11 +100,6 @@ def test_nepers_to_quantity(unit: Unit, factor: int, nepers: float) -> None:
 
 # Scaling both pressures by the same factor must scale their combination
 # by that factor regardless of the correlation between the sources.
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="A common change in sound pressure level is counted twice",
-)
 @pytest.mark.parametrize("combine", [add, sub])
 @given(shift=integers(-60, 60))
 @example(shift=10)
@@ -130,3 +110,19 @@ def test_sound_pressure_arithmetic_preserves_a_common_level_shift(
     shifted = combine((60 + shift) * dBSPL, (50 + shift) * dBSPL)
 
     assert shifted.magnitude == pytest.approx(original.magnitude + shift)
+
+
+@pytest.mark.parametrize(
+    "unit", [dBSPL, Bel[1 * Pascal], Neper[1 * Pascal]], ids=["dBSPL", "bel", "neper"]
+)
+@given(a=floats(0.1, 10), b=floats(0.1, 10))
+@example(a=3.0, b=4.0)
+def test_pressure_levels_combine_squared_pressures(
+    unit: LogarithmicUnit, a: float, b: float
+) -> None:
+    left = (a * Pascal).level(unit)
+    right = (b * Pascal).level(unit)
+    total = left + right
+
+    assert total.quantify().magnitude == pytest.approx(hypot(a, b), rel=1e-12)
+    assert (total - left).quantify().magnitude == pytest.approx(b, rel=1e-10)

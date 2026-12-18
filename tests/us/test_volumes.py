@@ -16,6 +16,7 @@ from measured.us import (
     Mile,
     Rick,
     Rod,
+    StatuteMile,
     Tablespoon,
     Teaspoon,
 )
@@ -50,10 +51,10 @@ def test_volume_conversions(left: Quantity, right: Quantity) -> None:
 def test_abe() -> None:
     abes_car = (40 * Rod) / (1 * Hogshead)
 
-    assert (40 * Rod) == approximately(0.125 * Mile)
+    assert 40 * Rod == 0.125 * StatuteMile
     assert 1 * Hogshead == 63 * Gallon
 
-    assert abes_car == approximately((0.125 / 63) * Mile / Gallon, 0)
+    assert abes_car == (0.125 / 63) * StatuteMile / Gallon
     assert 0.00198 * Mile / Gallon <= abes_car <= 0.00199 * Mile / Gallon
 
 

@@ -2,24 +2,25 @@ import math
 from typing import (
     TYPE_CHECKING,
     Any,
+    Callable,
     ClassVar,
     Dict,
     Optional,
-    Tuple,
     Type,
     Union,
-    cast,
     overload,
 )
 
 from . import FractionalDimensionError, formatting
-from .arithmetic import NUMERIC_CLASSES, Numeric, _add, _mul, _sub
+from .arithmetic import NUMERIC_CLASSES, Numeric, _add, _div, _mul, _pow
 
 if TYPE_CHECKING:  # pragma: no cover
     from pydantic import GetCoreSchemaHandler
     from pydantic_core import core_schema
 
     from . import Quantity, Unit
+
+Powers = tuple[tuple[int, Numeric], ...]
 
 
 class Prefix:
@@ -61,22 +62,25 @@ class Prefix:
         >>> from measured.si import Kilo, Mega, Meter
         >>> assert (2 * Kilo * Meter)**2 == 4 * Mega * Meter**2
 
-        Prefixes can translate between bases, although be careful with the loss of
-        precision during this conversion:
+        Products keep the exponent for each base so that factors cancel exactly.
+        For a product with several bases, `base` and `exponent` describe its scale
+        approximately. Use `quantify()` to evaluate the original powers.
 
         >>> from measured.si import Kilo
-        >>> from measured.iec import Mebi, Bit
-        >>> assert 1 * Mebi * Bit == 1048.576 * Kilo * Bit
+        >>> from measured.iec import Mebi
+        >>> assert (Mebi / Kilo).quantify() == 1048.576
+        >>> assert (Mebi / Kilo) * Kilo is Mebi
 
     """
 
-    _known: ClassVar[Dict[Tuple[int, Numeric], "Prefix"]] = {}
-    _initialized: bool
+    _known: ClassVar[Dict[Powers, "Prefix"]] = {}
+    _powers: Powers
 
     _by_name: ClassVar[Dict[str, "Prefix"]] = {}
     _by_symbol: ClassVar[Dict[str, "Prefix"]] = {}
 
-    __slots__ = ("_initialized", "base", "exponent", "name", "symbol")
+    # Existing pickles assign _initialized when restoring the saved slots.
+    __slots__ = ("_initialized", "_powers", "base", "exponent", "name", "symbol")
 
     base: int
     exponent: Numeric
@@ -90,40 +94,37 @@ class Prefix:
         name: Optional[str] = None,
         symbol: Optional[str] = None,
     ) -> "Prefix":
-        if base != 0 and exponent == 0:
-            from . import IdentityPrefix
+        powers = ((base, exponent),) if exponent else ()
+        return cls._from_powers(powers, name, symbol)
 
-            return IdentityPrefix
-
-        key = (base, exponent)
-        if key in cls._known:
-            return cls._known[key]
-
-        self = super().__new__(cls)
-        self._initialized = False
-        cls._known[key] = self
-        return self
-
-    def __init__(
-        self,
-        base: int,
-        exponent: Numeric,
+    @classmethod
+    def _from_powers(
+        cls,
+        powers: Powers,
         name: Optional[str] = None,
         symbol: Optional[str] = None,
-    ) -> None:
-        if self._initialized:
-            return
+    ) -> "Prefix":
+        if powers in cls._known:
+            return cls._known[powers]
 
-        self.base = base
-        self.exponent = exponent
+        self = super().__new__(cls)
+        self._powers = powers
+        self.base, self.exponent = powers[0] if powers else (0, 0)
+        if len(powers) > 1:
+            # Keep the single-base view for display. A logarithm rounds, so it
+            # cannot identify the prefix or participate in later arithmetic.
+            self.exponent = math.fsum(
+                float(exponent) * math.log(base, self.base) for base, exponent in powers
+            )
         self.name = name
         self.symbol = symbol
-        self._initialized = True
+        cls._known[powers] = self
 
         if name:
-            self._by_name[name] = self
+            cls._by_name[name] = self
         if symbol:
-            self._by_symbol[symbol] = self
+            cls._by_symbol[symbol] = self
+        return self
 
     @classmethod
     def resolve_symbol(cls, symbol: str) -> "Prefix":
@@ -132,12 +133,15 @@ class Prefix:
 
     # Pickle support
 
-    def __getnewargs_ex__(self) -> Tuple[Tuple[int, Numeric], Dict[str, Any]]:
-        return (self.base, self.exponent), {}
+    def __reduce__(self) -> tuple[Callable[..., "Prefix"], tuple[Any, ...]]:
+        return self._from_powers, (self._powers, self.name, self.symbol)
 
     # JSON support
 
     def __json__(self) -> Dict[str, Any]:
+        if len(self._powers) > 1:
+            return {"__measured__": "Prefix", "powers": self._powers}
+
         return {
             "__measured__": "Prefix",
             "base": self.base,
@@ -148,6 +152,10 @@ class Prefix:
 
     @classmethod
     def __from_json__(cls, json_object: Dict[str, Any]) -> "Prefix":
+        if "powers" in json_object:
+            return cls._from_powers(
+                tuple(sorted((b, e) for b, e in json_object["powers"] if e))
+            )
         return Prefix(json_object["base"], json_object["exponent"])
 
     # Pydantic support
@@ -183,13 +191,34 @@ class Prefix:
 
         raise ValueError(f"No conversion from {value!r} to Prefix")
 
-    __repr__ = formatting.prefix_repr
+    def __repr__(self) -> str:
+        if len(self._powers) > 1:
+            return " * ".join(repr(Prefix(b, e)) for b, e in self._powers)
+        return formatting.prefix_repr(self)
+
     __str__ = formatting.prefix_str
     _repr_pretty_ = formatting.prefix_pretty
     _repr_html_ = formatting.mathml(formatting.prefix_mathml)
 
+    def _ratio(self) -> tuple[Numeric, Numeric]:
+        numerator: Numeric = 1
+        denominator: Numeric = 1
+        for base, exponent in self._powers:
+            if exponent < 0:
+                denominator = _mul(denominator, _pow(base, -exponent))
+            else:
+                numerator = _mul(numerator, _pow(base, exponent))
+        return numerator, denominator
+
     def quantify(self) -> Numeric:
-        return cast(Numeric, self.base**self.exponent)
+        numerator, denominator = self._ratio()
+        return numerator if denominator == 1 else _div(numerator, denominator)
+
+    def _combine(self, other: "Prefix", sign: int) -> "Prefix":
+        powers = dict(self._powers)
+        for base, exponent in other._powers:
+            powers[base] = _add(powers.get(base, 0), sign * exponent)
+        return self._from_powers(tuple(sorted((b, e) for b, e in powers.items() if e)))
 
     @overload
     def __mul__(self, other: "Prefix") -> "Prefix": ...  # pragma: no cover
@@ -204,19 +233,7 @@ class Prefix:
         self, other: Union["Prefix", "Unit", Numeric]
     ) -> Union["Prefix", "Unit", "Quantity"]:
         if isinstance(other, Prefix):
-            if other.base == 0:
-                return self
-            elif self.base == 0:
-                return other
-            elif other.base == self.base:
-                return Prefix(self.base, _add(self.exponent, other.exponent))
-
-            base, exponent = self.base, self.exponent
-            base_change = _mul(
-                other.exponent, (math.log(other.base) / math.log(self.base))
-            )
-
-            return Prefix(base, _add(exponent, base_change))
+            return self._combine(other, 1)
 
         from . import One, Unit
 
@@ -224,7 +241,7 @@ class Prefix:
             return Unit(other.prefix * self, other.factors, other.dimension)
 
         if isinstance(other, NUMERIC_CLASSES):
-            return (other * One) * self.quantify()
+            return (other * (self * One)).in_unit(One)
 
         return NotImplemented
 
@@ -234,20 +251,12 @@ class Prefix:
         if not isinstance(other, Prefix):
             return NotImplemented
 
-        if other.base == 0:
-            return self
-        elif self.base == 0:
-            return Prefix(other.base, -other.exponent)
-        elif other.base == self.base:
-            return Prefix(self.base, _sub(self.exponent, other.exponent))
-
-        base, exponent = self.base, self.exponent
-        base_change = _mul(other.exponent, (math.log(other.base) / math.log(self.base)))
-
-        return Prefix(base, _sub(exponent, base_change))
+        return self._combine(other, -1)
 
     def __pow__(self, power: int) -> "Prefix":
-        return Prefix(self.base, self.exponent * power)
+        return self._from_powers(
+            tuple((b, e * power) for b, e in self._powers if power)
+        )
 
     def root(self, degree: int) -> "Prefix":
         """Returns the nth root of this Prefix"""
@@ -255,11 +264,9 @@ class Prefix:
             raise TypeError(f"degree should be an integer, not {type(degree)}")
 
         if degree == 0:
-            from . import IdentityPrefix
+            return Prefix(0, 0)
 
-            return IdentityPrefix
-
-        if self.exponent // degree != self.exponent / degree:
+        if any(exponent % degree for _, exponent in self._powers):
             raise FractionalDimensionError(degree, self)
 
-        return Prefix(self.base, int(self.exponent // degree))
+        return self._from_powers(tuple((b, int(e // degree)) for b, e in self._powers))

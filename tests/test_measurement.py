@@ -102,7 +102,7 @@ def test_multiplication_by_quantity() -> None:
 
     area = length * width
     assert area.measurand == 120 * Foot**2
-    _ = area.uncertainty == 1.0 * Foot**2
+    assert area.uncertainty == 1.0 * Foot**2
     assert area.uncertainty_ratio == approx(0.00833333)
 
 
@@ -166,6 +166,21 @@ def test_exponentation() -> None:
     assert volume.measurand == 1000 * Meter**3
     assert volume.uncertainty == 30 * Meter**3
     assert volume.uncertainty_ratio == 0.03
+
+
+@pytest.mark.parametrize("exponent, uncertainty", [(0, 0), (1, 2), (2, 0)])
+def test_powers_at_zero(exponent: int, uncertainty: int) -> None:
+    result = Measurement(0 * Meter, 2) ** exponent
+
+    assert result.measurand == 0**exponent * Meter**exponent
+    assert result.uncertainty == uncertainty * Meter**exponent
+
+
+def test_first_power_of_decimal_zero() -> None:
+    result = Measurement(Decimal("0") * Meter, Decimal("0.1")) ** 1
+
+    assert result.measurand == 0 * Meter
+    assert result.uncertainty == Decimal("0.1") * Meter
 
 
 @pytest.mark.parametrize("other", [(1 * Meter, 1.0, Decimal("1.0"))])
@@ -309,3 +324,11 @@ def test_unrecognized_format_specifier() -> None:
 )
 def test_quantities_always_approximate_themselves(quantity: Quantity) -> None:
     assert quantity == approximately(quantity)
+
+
+def test_powers_preserve_decimal_uncertainty() -> None:
+    length = Measurement(Decimal("-1.25") * Meter, Decimal("0.02"))
+    area = length**2
+
+    assert area.measurand.magnitude == Decimal("1.5625")
+    assert area.uncertainty.magnitude == Decimal("0.05")

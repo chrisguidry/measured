@@ -66,3 +66,9 @@ def test_scaling_preserves_decimal_precision(
     assert isinstance(scaled.magnitude, Decimal)
     assert scaled.magnitude == quantity.magnitude * factor
     assert scaled.unit is quantity.unit
+
+
+def test_decimal_cube_root_uses_decimal_precision() -> None:
+    root = (Decimal("-8") * Meter**3).root(3)
+
+    assert root.magnitude == Decimal("-2")

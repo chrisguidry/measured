@@ -1,13 +1,11 @@
 import sys
 import textwrap
 from argparse import ArgumentParser, RawTextHelpFormatter
-from typing import Generator, Iterable, Optional, Set, Tuple
+from typing import Generator, Iterable, Tuple
 
 from measured import (
     Quantity,
     Unit,
-    _add,
-    _mul,
     conversions,
     systems,  # noqa: F401
 )
@@ -32,29 +30,16 @@ parser.add_argument(
 parser.add_argument("--list", action="store_true", help="List all available units")
 
 
-def all_equivalents(
-    quantity: Quantity,
-    depth: int = 0,
-    visited: Optional[Set[Unit]] = None,
-) -> Generator[Quantity, None, None]:
-    unit = quantity.unit
-
-    if visited is None:
-        visited = {unit}
-    else:
-        visited.add(unit)
-
-    for other, ratio in conversions._ratios[unit].items():
-        if other in visited:
-            continue
-
-        offset = conversions._offsets[unit].get(other, 0)
-
-        magnitude = _add(_mul(quantity.magnitude, ratio), offset)
-        next_quantity = Quantity(magnitude, other)
-
-        yield next_quantity
-        yield from all_equivalents(next_quantity, depth + 1, visited=visited)
+def all_equivalents(quantity: Quantity) -> Generator[Quantity, None, None]:
+    visited = {quantity.unit}
+    pending = [quantity.unit]
+    while pending:
+        for other in conversions._ratios[pending.pop()]:
+            if other in visited:
+                continue
+            visited.add(other)
+            pending.append(other)
+            yield quantity.in_unit(other)
 
 
 def dot_aligned(
@@ -65,7 +50,7 @@ def dot_aligned(
     except ValueError:
         return
 
-    magnitude_strings = [str(m) for m in magnitudes]
+    magnitude_strings = [f"{m}.0" if isinstance(m, int) else str(m) for m in magnitudes]
     dot_indices = [s.find(".") for s in magnitude_strings]
     largest_left = max(dot_indices)
     right_padding = max(len(m) for m in magnitude_strings) + largest_left
