@@ -1,12 +1,17 @@
-import pytest
+from fractions import Fraction
 
-from measured import Quantity, approximately
-from measured.si import Kilo, Meter
+import pytest
+from hypothesis import example, given
+from hypothesis.strategies import integers
+
+from measured import Quantity, Unit
+from measured.si import Hour, Meter
 from measured.us import (
     Acre,
     Chain,
     Foot,
     League,
+    Mile,
     Rod,
     Section,
     StatuteMile,
@@ -21,6 +26,11 @@ from measured.us import (
         (1 * Chain**2, 4356 * SurveyFoot**2),
         (1 * Chain**2, 16 * Rod**2),
         (1 * Acre, 43560 * Foot**2),
+        (1 * Section, 640 * Acre),
+        (1 * Section, 1 * Mile**2),
+        (1 * SurveyTownship, 36 * Section),
+        (1 * StatuteMile**2, 6400 * Chain**2),
+        (1 * League**2, 9 * StatuteMile**2),
     ],
 )
 def test_areas_equal(left: Quantity, right: Quantity) -> None:
@@ -33,19 +43,33 @@ def test_areas_equal(left: Quantity, right: Quantity) -> None:
 
 
 @pytest.mark.parametrize(
-    "left, right, within",
+    "unit, acres", [(Acre, 1), (Section, 640), (SurveyTownship, 36 * 640)]
+)
+@given(n=integers(1, 10**6))
+@example(n=1)
+def test_areas_in_square_meters(unit: Unit, acres: int, n: int) -> None:
+    square_meters = n * acres * Fraction("4046.8564224")
+
+    assert (n * unit).in_unit(Meter**2).magnitude == float(square_meters)
+    assert (n * acres * Acre).in_unit(Meter**2).magnitude == float(square_meters)
+
+
+@pytest.mark.parametrize(
+    "unit, survey_unit, count",
     [
-        (1 * Chain**2, 404.6873 * Meter**2, 1e-4),
-        (1 * Acre, 4046.86 * Meter**2, 1e-2),
-        (1 * Acre, 10 * Chain**2, 4e-6),
-        (1 * Section, 640 * Acre, 1e-15),
-        (1 * Section, 2.589998 * (Kilo * Meter) ** 2, 1e0),
-        (1 * Section, 1 * StatuteMile**2, 4e-6),
-        (1 * SurveyTownship, 93.23993 * (Kilo * Meter) ** 2, 1e2),
-        (1 * SurveyTownship, 36 * Section, 3e-16),
-        (1 * SurveyTownship, 4 * League**2, 4e-6),
+        (Acre, Chain**2, 10),
+        (Section, StatuteMile**2, 1),
+        (SurveyTownship, League**2, 4),
     ],
 )
-def test_areas_approximate(left: Quantity, right: Quantity, within: float) -> None:
-    assert left == approximately(right, within)
-    assert right == approximately(left, within)
+@given(n=integers(1, 10**6))
+@example(n=1)
+def test_areas_and_rates_in_survey_units(
+    unit: Unit, survey_unit: Unit, count: int, n: int
+) -> None:
+    feet_in_survey_feet = Fraction("0.3048") / Fraction(1200, 3937)
+    expected = float(n * count * feet_in_survey_feet**2)
+    area = n * unit
+
+    assert area.in_unit(survey_unit).magnitude == expected
+    assert (area / Hour).in_unit(survey_unit / Hour).magnitude == expected

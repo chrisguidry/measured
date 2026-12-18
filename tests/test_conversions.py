@@ -20,6 +20,7 @@ from measured.physics import gₙ
 from measured.si import (
     Celsius,
     Degree,
+    Hour,
     Kelvin,
     Meter,
     Milli,
@@ -110,6 +111,24 @@ def test_prefixes_preserve_integers_outside_the_range_of_floats() -> None:
 def test_decimal_conversion_uses_the_integer_ratio() -> None:
     distance = Decimal("1.2") * Inch
     assert distance.in_unit(Foot).magnitude == Decimal("0.1")
+
+
+def test_a_float_between_consecutive_minutes_remains_distinct() -> None:
+    minutes = 2**53
+    hours = (minutes / 60) * Hour
+
+    assert (minutes - 1) * Minute < hours < minutes * Minute
+    assert (minutes - 1) * 60 * Second < hours < minutes * 60 * Second
+
+
+def test_comparing_a_large_float_to_seconds_avoids_overflow() -> None:
+    assert 1e308 * Hour < 10**400 * Second
+
+
+@pytest.mark.parametrize("infinity", [float("inf"), Decimal("Infinity")])
+def test_infinite_durations_compare_across_units(infinity: Numeric) -> None:
+    assert infinity * Hour > 1 * Minute
+    assert infinity * Minute > 1 * Hour
 
 
 def test_inverse_angle_in_a_compound_unit() -> None:
