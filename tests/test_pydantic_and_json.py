@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 from decimal import Decimal
 from typing import AsyncGenerator, Generator, List, Optional
 
@@ -11,7 +13,7 @@ from pydantic import BaseModel, TypeAdapter
 import measured.json
 from measured import Dimension, Length, Prefix, Quantity, Unit
 from measured.hypothesis import prefixes, units
-from measured.si import Centi, Day, Gram, Kilo, Meter, Milli, Second
+from measured.si import Centi, Day, Gram, Hecto, Hour, Kilo, Meter, Milli, Second
 from measured.us import Inch
 
 
@@ -70,6 +72,25 @@ def test_quantity_json_preserves_unit_identity(prefix: Prefix, unit: Unit) -> No
 
     assert restored.unit is quantity.unit
     assert restored.magnitude == quantity.magnitude
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="After importing US units, the reader interprets hh as a hand",
+)
+def test_quantity_json_preserves_hectohours_when_reader_knows_us_units() -> None:
+    script = """
+import json
+from measured.json import MeasuredJSONEncoder
+from measured.si import Hecto, Hour
+
+print(json.dumps(1 * (Hecto * Hour), cls=MeasuredJSONEncoder))
+"""
+    payload = subprocess.check_output([sys.executable, "-c", script], timeout=10)
+    restored = json.loads(payload, cls=measured.json.MeasuredJSONDecoder)
+
+    assert restored.unit is Hecto * Hour
 
 
 @pytest.mark.parametrize("unit", [Kilo * Meter, Meter / Second, (Kilo * Meter) ** 2])

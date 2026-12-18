@@ -4,8 +4,9 @@ import pytest
 from hypothesis import example, given
 from hypothesis.strategies import integers
 
-from measured import Quantity, approximately
-from measured.si import Celsius, Kelvin
+from measured import Quantity, Temperature, Unit, approximately
+from measured.conversions import ConversionNotFound
+from measured.si import Celsius, Kelvin, Milli
 from measured.us import Fahrenheit, Rankine
 
 
@@ -65,3 +66,46 @@ def test_freezing_point_agrees_across_offset_scales() -> None:
     assert freezing.in_unit(Fahrenheit).magnitude == 32
     assert (32 * Fahrenheit).in_unit(Celsius).magnitude == 0
     assert ((32 * Fahrenheit) - freezing).magnitude == 0
+
+
+@given(n=integers(-54, 10**100), delta=integers(1, 999))
+@example(n=2**53, delta=1)
+def test_cancelling_temperatures_retains_millidegrees(n: int, delta: int) -> None:
+    colder = (9 * n + 32) * Fahrenheit
+    warmer = (5000 * n + delta) * (Milli * Celsius)
+
+    assert colder < warmer
+    assert (warmer - colder).magnitude == delta
+    assert (colder - warmer).magnitude == -9 * delta / 5000
+
+
+@pytest.fixture(
+    scope="module",
+    params=[
+        pytest.param((Decimal("273.15"), Kelvin), id="K"),
+        pytest.param(
+            (273150, Milli * Kelvin),
+            id="mK",
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=ConversionNotFound,
+                reason="A scale defined relative to millikelvin has no path back to kelvin",
+            ),
+        ),
+    ],
+)
+def freezing_scale(request: pytest.FixtureRequest) -> Unit:
+    magnitude, unit = request.param
+    return Temperature.scale(
+        magnitude * unit, f"freezing scale in {unit}", f"test-freeze-{unit}"
+    )
+
+
+@pytest.mark.parametrize(
+    "freezing", [273150 * (Milli * Kelvin), 0 * Celsius, 32 * Fahrenheit], ids=str
+)
+def test_scale_converts_its_zero_point_in_both_directions(
+    freezing_scale: Unit, freezing: Quantity
+) -> None:
+    assert (0 * freezing_scale).in_unit(freezing.unit).magnitude == freezing.magnitude
+    assert freezing.in_unit(freezing_scale).magnitude == 0
