@@ -1,17 +1,17 @@
-from measured import Length
+from measured import Length, conversions
 from measured.si import Hertz, Meter
 
 # ISO 2848:1984 - Building construction — Modular coordination — Principles and rules
 # https://www.iso.org/standard/7846.html
 
 BasicModule = Length.unit("basic module", "basic-module")
-BasicModule.equals(0.1 * Meter)
+conversions.equate(10 * BasicModule, 1 * Meter)
 
-MetricInch = Length.unit("metric inch", "metric-foot")
-MetricInch.equals(0.25 * BasicModule)
+MetricInch = Length.unit("metric inch", "metric-inch")
+conversions.equate(4 * MetricInch, 1 * BasicModule)
 
-MetricFoot = Length.unit("metric foot", "metric-inch")
-MetricInch.equals(3 * BasicModule)
+MetricFoot = Length.unit("metric foot", "metric-foot")
+MetricFoot.equals(3 * BasicModule)
 
 
 # ISO 16:1975 Acoustics, Standard tuning frequency (Standard musical pitch)

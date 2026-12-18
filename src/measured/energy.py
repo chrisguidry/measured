@@ -7,14 +7,16 @@ Attributes: Units of Energy
 
     Calorie (Unit):
 
-    BritishThermalUnit (Unit):
+    BritishThermalUnit (Unit): The thermochemical British thermal unit.
 
-    TonOfRefrigeration (Unit):
+    InternationalTableBritishThermalUnit (Unit): The International Table BTU.
 
     TonneOfTNT (Unit):
 
 
 Attributes: Units of Power
+
+    TonOfRefrigeration (Unit):
 
     Horsepower (Unit):
 
@@ -55,10 +57,18 @@ Calorie.equals(4.184 * Joule)
 BritishThermalUnit = Energy.unit(name="British thermal unit", symbol="BTU")
 BritishThermalUnit.equals(1054.350264488889 * Joule)
 
-# https://en.wikipedia.org/wiki/Ton_of_refrigeration
+# Refrigeration uses International Table BTUs. NIST SP 811, Appendix B.9
+# lists heat flow rates for both BTU conventions.
+# https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b9
+InternationalTableBritishThermalUnit = Energy.unit(
+    name="International Table British thermal unit", symbol="BTU(IT)"
+)
+conversions.equate(
+    100_000_000 * InternationalTableBritishThermalUnit, 105_505_585_262 * Joule
+)
+
 TonOfRefrigeration = Power.unit(name="ton of refrigeration", symbol="TR")
-TonOfRefrigeration.equals(12000 * BritishThermalUnit / Hour)
-TonOfRefrigeration.equals(3.51685 * Kilo * Watt)
+TonOfRefrigeration.equals(12_000 * InternationalTableBritishThermalUnit / Hour)
 
 # https://en.wikipedia.org/wiki/TNT_equivalent
 TonneOfTNT = Energy.unit(name="ton of TNT", symbol="tₜₙₜ")
@@ -80,7 +90,8 @@ ElectricalHorsepower = Power.unit("electrical horsepower", "hp(E)")
 ElectricalHorsepower.equals(746 * Watt)
 
 BoilerHorsepower = Power.unit("boiler horsepower", "hp(S)")
-BoilerHorsepower.equals(33475 * BritishThermalUnit / Hour)
+# NIST SP 811, Appendix B.9, Power
+BoilerHorsepower.equals(9809.50 * Watt)
 
 
 # https://en.wikipedia.org/wiki/Langley_(unit)
