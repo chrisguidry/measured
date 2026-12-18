@@ -992,19 +992,15 @@ class Unit:
     @lru_cache(maxsize=None)
     def as_ratio(self) -> Tuple["Unit", "Unit"]:
         """Returns this unit, split into a numerator and denominator"""
-        numerator, denominator = self.dimension.as_ratio()
-        return (
-            Unit(
-                self.prefix,
-                {u: e for u, e in self.factors.items() if e >= 0} or {One: 1},
-                numerator,
-            ),
-            Unit(
-                IdentityPrefix,
-                {u: -e for u, e in self.factors.items() if e < 0} or {One: 1},
-                denominator,
-            ),
-        )
+        # Distinct units can cancel in the dimension while remaining on opposite
+        # sides of the ratio. Splitting that dimension would cache the wrong units.
+        numerator = denominator = One
+        for factor, exponent in self.factors.items():
+            if exponent > 0:
+                numerator *= factor**exponent
+            else:
+                denominator *= factor**-exponent
+        return self.prefix * numerator, denominator
 
 
 @total_ordering
