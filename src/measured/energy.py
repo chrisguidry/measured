@@ -34,7 +34,7 @@ Attributes: Other units
 
 """
 
-from measured import Area, Energy, Power
+from measured import Area, Energy, Power, conversions
 from measured.si import Hour, Joule, Kilo, Meter, Second, Watt
 from measured.us import Foot, PoundForce
 
@@ -45,7 +45,7 @@ from measured.us import Foot, PoundForce
 
 # https://en.wikipedia.org/wiki/Erg
 Erg = Energy.unit(name="erg", symbol="erg")
-Erg.equals(1e-7 * Joule)
+conversions.equate(10_000_000 * Erg, 1 * Joule)
 
 # https://en.wikipedia.org/wiki/Calorie
 Calorie = Energy.unit(name="calorie", symbol="cal")

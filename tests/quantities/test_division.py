@@ -31,11 +31,6 @@ def test_only_numbers_may_be_divided_by_quantities() -> None:
         Length / (1 * Meter)  # ty: ignore[unsupported-operator] the test applies the operator to a type it rejects
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Scalar division keeps the divisor's unit instead of inverting it",
-)
 @given(scalar=magnitudes(), divisor=quantities())
 @example(scalar=1, divisor=5 * Meter)
 def test_dividing_a_scalar_by_a_quantity_inverts_the_unit(

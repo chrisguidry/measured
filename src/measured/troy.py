@@ -16,7 +16,6 @@ Attributes: Units of mass ("weight")
 """
 
 from measured import Mass, avoirdupois
-from measured.si import Gram
 
 # https://en.wikipedia.org/wiki/Troy_weight#Troy_grain
 # There is no specific 'troy grain'. All Imperial systems use the same measure of mass
@@ -29,9 +28,7 @@ Pennyweight.equals(24 * Grain)
 Ounce = Mass.unit("troy ounce", "oz-t")
 Ounce.equals(480 * Grain)
 Ounce.equals(20 * Pennyweight)
-Ounce.equals(31.10348 * Gram)
 
 Pound = Mass.unit("troy pound", "lb-t")
 Pound.equals(12 * Ounce)
 Pound.equals(240 * Pennyweight)
-Pound.equals(373.24172 * Gram)

@@ -1,7 +1,7 @@
 from fractions import Fraction
 
 import pytest
-from hypothesis import HealthCheck, assume, example, given, settings, strategies
+from hypothesis import HealthCheck, example, given, settings, strategies
 
 from measured import Length, Number, One, Prefix, Unit
 from measured.hypothesis import base_units, prefixes, units, units_with_symbols
@@ -41,12 +41,10 @@ def test_homogenous_under_subtraction(a: Unit, b: Unit) -> None:
 
 
 @given(a=units(), b=units(), c=units())
+@example(a=Gray, b=Byte, c=Byte)
 @settings(suppress_health_check=(HealthCheck.too_slow,))
 def test_abelian_associativity(a: Unit, b: Unit, c: Unit) -> None:
     # https://en.wikipedia.org/wiki/Abelian_group
-    # Combining binary and decimal prefixes involves logarithms, so only
-    # products in a single base can be expected to intern to the same unit.
-    assume(len({a.prefix.base, b.prefix.base, c.prefix.base} - {0}) <= 1)
     assert (a * b) * c == a * (b * c)
 
 
@@ -65,8 +63,8 @@ def test_abelian_inverse(identity: Unit, a: Unit) -> None:
 
 
 @given(a=units(), b=units())
+@example(a=Byte, b=Gray)
 def test_abelian_commutativity(a: Unit, b: Unit) -> None:
-    assume(len({a.prefix.base, b.prefix.base} - {0}) <= 1)
     assert a * b == b * a
 
 
@@ -85,24 +83,6 @@ def test_unit_products_preserve_scale_across_prefix_bases(
     triple = pytest.approx(scale * float(other.quantify()), abs=0, rel=1e-12)
     assert ((a * b) * b).quantify().magnitude == triple
     assert (a * (b * b)).quantify().magnitude == triple
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Multiplication order selects a different base for the product prefix",
-)
-def test_commutativity_of_binary_and_decimal_units() -> None:
-    assert Byte * Gray == Gray * Byte
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Changing prefix bases twice rounds differently than changing once",
-)
-def test_associativity_of_binary_and_decimal_units() -> None:
-    assert (Gray * Byte) * Byte == Gray * (Byte * Byte)
 
 
 @given(unit=units())

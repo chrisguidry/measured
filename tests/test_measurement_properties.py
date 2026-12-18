@@ -23,7 +23,9 @@ def test_sum_and_difference_combine_uncertainties_in_quadrature(
     assert (left - right).uncertainty.magnitude == pytest.approx(hypot(dx, dy))
 
 
-@given(x=nonzero, y=nonzero, dx=uncertainties, dy=uncertainties)
+@given(x=values, y=values, dx=uncertainties, dy=uncertainties)
+@example(x=0, y=0, dx=1, dy=2)
+@example(x=2, y=0, dx=1, dy=2)
 def test_product_uncertainty(x: int, y: int, dx: int, dy: int) -> None:
     product = Measurement(x * Meter, dx) * Measurement(y * Second, dy)
 
@@ -32,7 +34,8 @@ def test_product_uncertainty(x: int, y: int, dx: int, dy: int) -> None:
     assert product.uncertainty.magnitude == pytest.approx(hypot(y * dx, x * dy))
 
 
-@given(x=nonzero, y=nonzero, dx=uncertainties, dy=uncertainties)
+@given(x=values, y=nonzero, dx=uncertainties, dy=uncertainties)
+@example(x=0, y=2, dx=1, dy=2)
 def test_quotient_uncertainty(x: int, y: int, dx: int, dy: int) -> None:
     quotient = Measurement(x * Meter, dx) / Measurement(y * Second, dy)
 
@@ -41,14 +44,6 @@ def test_quotient_uncertainty(x: int, y: int, dx: int, dy: int) -> None:
     assert quotient.uncertainty.magnitude == pytest.approx(hypot(dx / y, x * dy / y**2))
 
 
-zero_measurand = pytest.mark.xfail(
-    strict=True,
-    raises=ZeroDivisionError,
-    reason="Uncertainty propagation divides by the zero measurand",
-)
-
-
-@zero_measurand
 @given(y=nonzero, dx=uncertainties)
 @example(y=2, dx=1)
 def test_multiplying_a_zero_measurement_scales_its_uncertainty(y: int, dx: int) -> None:
@@ -57,7 +52,6 @@ def test_multiplying_a_zero_measurement_scales_its_uncertainty(y: int, dx: int) 
     assert (zero * (y * Second)).uncertainty == abs(y) * dx * (Meter * Second)
 
 
-@zero_measurand
 @given(y=nonzero, dx=uncertainties)
 @example(y=2, dx=1)
 def test_dividing_a_zero_measurement_scales_its_uncertainty(y: int, dx: int) -> None:
@@ -66,24 +60,7 @@ def test_dividing_a_zero_measurement_scales_its_uncertainty(y: int, dx: int) -> 
     assert (zero / (y * Second)).uncertainty.magnitude == pytest.approx(dx / abs(y))
 
 
-wrong_derivative = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Measurement powers use n * x**2 instead of n * x**(n - 1)",
-)
-
-
-@pytest.mark.parametrize(
-    "exponent",
-    [
-        pytest.param(-1, marks=wrong_derivative),
-        0,
-        pytest.param(1, marks=wrong_derivative),
-        pytest.param(2, marks=wrong_derivative),
-        3,
-        pytest.param(4, marks=wrong_derivative),
-    ],
-)
+@pytest.mark.parametrize("exponent", [-1, 0, 1, 2, 3, 4])
 @given(x=nonzero, dx=uncertainties)
 @example(x=2, dx=1)
 def test_power_scales_uncertainty_by_the_absolute_derivative(
@@ -109,11 +86,6 @@ def test_equality_matches_overlap_for_non_nested_intervals(
     assert (right == left) == (left == right)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Nested intervals compare equal only with the wider interval on the left",
-)
 @given(x=values, dx=uncertainties, extra=integers(1, 10))
 @example(x=0, dx=0, extra=1)
 def test_equality_is_symmetric_when_one_interval_contains_the_other(

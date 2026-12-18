@@ -171,7 +171,7 @@ from typing import (
 from . import formatting
 from .arithmetic import NUMERIC_CLASSES as NUMERIC_CLASSES
 from .arithmetic import Numeric as Numeric
-from .arithmetic import _add, _div, _mul, _pow, _sub
+from .arithmetic import _add, _div, _mul, _pow, _root, _sub
 
 if TYPE_CHECKING:  # pragma: no cover
     from pydantic import GetCoreSchemaHandler
@@ -513,7 +513,7 @@ class Dimension:
         if degree == 0:
             return Number
 
-        if any(s // degree != s / degree for s in self.exponents):
+        if any(s % degree for s in self.exponents):
             raise FractionalDimensionError(degree, self)
 
         return Dimension(tuple(s // degree for s in self.exponents))
@@ -614,7 +614,15 @@ class Unit:
     _by_name: ClassVar[Dict[str, "Unit"]] = {}
     _by_symbol: ClassVar[Dict[str, "Unit"]] = {}
 
-    __slots__ = ("_initialized", "prefix", "factors", "dimension", "names", "symbols")
+    __slots__ = (
+        "_initialized",
+        "_order",
+        "prefix",
+        "factors",
+        "dimension",
+        "names",
+        "symbols",
+    )
 
     prefix: Prefix
     factors: Mapping["Unit", int]
@@ -639,6 +647,7 @@ class Unit:
 
         self = super().__new__(cls)
         self._initialized = False
+        self._order = len(cls._known)
         if not factors:
             key = cls._build_key(prefix, {self: 1})
         cls._known[key] = self
@@ -878,9 +887,11 @@ class Unit:
             >>> assert 1 * Kilo * Meter == 1000 * Meter
             >>> assert (Kilo * Meter).quantify() == 1000 * Meter
         """
-        return self.prefix.quantify() * Unit(
-            IdentityPrefix, self.factors, self.dimension
-        )
+        return self.prefix.quantify() * self._unprefixed()
+
+    @lru_cache(maxsize=None)
+    def _unprefixed(self) -> "Unit":
+        return Unit(IdentityPrefix, self.factors, self.dimension)
 
     def __add__(self, other: "Unit") -> "Unit":
         if self is not other:
@@ -967,14 +978,14 @@ class Unit:
         prefix = self.prefix.root(degree)
 
         if any(
-            exponent // degree != exponent / degree
+            exponent % degree
             for unit, exponent in self.factors.items()
-            if exponent > 0 and unit is not One
+            if unit is not One
         ):
             raise FractionalDimensionError(degree, self)
 
         factors = self._simplify(
-            {unit: int(exponent // degree) for unit, exponent in self.factors.items()}
+            {unit: exponent // degree for unit, exponent in self.factors.items()}
         )
         return Unit(prefix, factors, dimension)
 
@@ -1084,7 +1095,7 @@ class Quantity:
     def unprefixed(self) -> "Quantity":
         """Reduces this Quantity into a new Quantity expressed only in base units
         without any Prefixes"""
-        return self.magnitude * self.unit.quantify()
+        return self.in_unit(self.unit._unprefixed())
 
     def in_unit(self, other: Unit) -> "Quantity":
         """Convert this Quantity into another unit"""
@@ -1192,7 +1203,10 @@ class Quantity:
         return cast(Quantity, parser.parse(string, start="quantity"))
 
     def __hash__(self) -> int:
-        return hash((self.magnitude, self.unit))
+        # A conversion may be registered after either quantity becomes a
+        # dictionary key. Only the dimension is invariant across every
+        # possible scale and offset, including ones registered later.
+        return hash(self.unit.dimension)
 
     def __add__(self, other: "Quantity") -> "Quantity":
         if isinstance(other, Quantity):
@@ -1240,7 +1254,7 @@ class Quantity:
 
     def __rtruediv__(self, other: Numeric) -> "Quantity":
         if isinstance(other, NUMERIC_CLASSES):
-            return Quantity(_div(other, self.magnitude), self.unit)
+            return Quantity(_div(other, self.magnitude), self.unit**-1)
 
         return NotImplemented
 
@@ -1251,7 +1265,8 @@ class Quantity:
         """Returns the nth root of this Quantity"""
         if degree == 0:
             return 1 * One
-        return Quantity(_pow(self.magnitude, (1 / degree)), self.unit.root(degree))
+        unit = self.unit.root(degree)
+        return Quantity(_root(self.magnitude, degree), unit)
 
     def __neg__(self) -> "Quantity":
         return Quantity(-self.magnitude, self.unit)
@@ -1271,19 +1286,14 @@ class Quantity:
         if not isinstance(other, Quantity):
             return NotImplemented
 
-        if self.unit.dimension != other.unit.dimension:
-            return NotImplemented
-
-        this = self.unprefixed()
-        other = other.unprefixed()
-
-        if this.unit == other.unit:
-            return this.magnitude == other.magnitude
+        if self.unit is other.unit:
+            return self.magnitude == other.magnitude
 
         try:
-            return this.in_unit(other.unit) == other
+            left, right = conversions.comparable(self, other)
         except conversions.ConversionNotFound:
             return NotImplemented
+        return left == right
 
     def __lt__(self, other: Any) -> bool:
         if isinstance(other, Level):
@@ -1292,19 +1302,14 @@ class Quantity:
         if not isinstance(other, Quantity):
             return NotImplemented
 
-        if self.unit.dimension != other.unit.dimension:
-            return NotImplemented
-
-        this = self.unprefixed()
-        other = other.unprefixed()
-
-        if this.unit == other.unit:
-            return this.magnitude < other.magnitude
+        if self.unit is other.unit:
+            return self.magnitude < other.magnitude
 
         try:
-            return this.in_unit(other.unit) < other
+            left, right = conversions.comparable(self, other)
         except conversions.ConversionNotFound:
             return NotImplemented
+        return left < right
 
     def level(self, unit: "LogarithmicUnit") -> "Level":
         return unit.level(self)
@@ -1321,6 +1326,9 @@ class Logarithm:
     commonly used in electrical and communications applications, measures the ratio of a
     `Power` quantity against the reference value 1 Watt, in increments of 10 (the base)
     to the 1/10th power (the deci- prefix).
+
+    A bel represents a tenfold increase in power. A neper represents an
+    _e_-fold increase in field amplitude, so power increases by _e_².
 
     Examples:
 
@@ -1344,6 +1352,7 @@ class Logarithm:
 
     base: float
     prefix: Prefix
+    _power_exponent: int = 1
     name: Optional[str]
     symbol: Optional[str]
 
@@ -1400,6 +1409,16 @@ class Logarithm:
 
     def __getitem__(self, reference: Quantity) -> "LogarithmicUnit":
         return LogarithmicUnit(self, reference)
+
+    @property
+    def _scale(self) -> Numeric:
+        return _mul(Logarithm(self.base)._power_exponent, self.prefix.quantify())
+
+    def _ratio(self, magnitude: Numeric, power_ratio: int = 1) -> Numeric:
+        return _pow(self.base, _div(_mul(magnitude, self._scale), power_ratio))
+
+    def _magnitude(self, ratio: Numeric, power_ratio: int = 1) -> Numeric:
+        return _mul(_div(power_ratio, self._scale), math.log(ratio, self.base))
 
 
 class LogarithmicUnit:
@@ -1499,12 +1518,8 @@ class LogarithmicUnit:
     __rmul__ = __mul__
 
     def level(self, quantity: Quantity) -> "Level":
-        base = self.logarithm.base
-        prefix = self.logarithm.prefix
-        power_ratio = self.power_ratio
         ratio = quantity.in_unit(self.reference.unit) / self.reference
-        inverted = _mul(1 / prefix.quantify(), math.log(ratio.magnitude, base))
-        magnitude = power_ratio * inverted
+        magnitude = self.logarithm._magnitude(ratio.magnitude, self.power_ratio)
         return Level(magnitude, self)
 
 
@@ -1534,55 +1549,25 @@ class Level:
 
     def quantify(self) -> Quantity:
         """Converts this Level into a Quantity of the reference unit"""
-        base = self.unit.logarithm.base
-        prefix = self.unit.logarithm.prefix
-        power_ratio = self.unit.power_ratio
-        reference = self.unit.reference
-        exponent = _mul(self.magnitude, prefix.quantify())
-        magnitude = _pow(base, (exponent / power_ratio))
-        return magnitude * reference
+        ratio = self.unit.logarithm._ratio(self.magnitude, self.unit.power_ratio)
+        return ratio * self.unit.reference
 
     def __add__(self, other: "Level") -> "Level":
-        if isinstance(other, Level):
-            if other.unit != self.unit:
-                return NotImplemented
+        """Add powers, so independent fields combine in quadrature."""
+        if not isinstance(other, Level) or other.unit != self.unit:
+            return NotImplemented
 
-            base = self.unit.logarithm.base
-            prefix = self.unit.logarithm.prefix
-            power_ratio = self.unit.power_ratio
-
-            left_exponent = _mul(self.magnitude, prefix.quantify())
-            right_exponent = _mul(other.magnitude, prefix.quantify())
-
-            left_magnitude = _pow(base, (left_exponent * power_ratio))
-            right_magnitude = _pow(base, (right_exponent * power_ratio))
-
-            magnitude = base * math.log(_add(left_magnitude, right_magnitude), base)
-
-            return Level(magnitude, self.unit)
-
-        return NotImplemented
+        log = self.unit.logarithm
+        power = _add(log._ratio(self.magnitude), log._ratio(other.magnitude))
+        return Level(log._magnitude(power), self.unit)
 
     def __sub__(self, other: "Level") -> "Level":
-        if isinstance(other, Level):
-            if other.unit != self.unit:
-                return NotImplemented
+        if not isinstance(other, Level) or other.unit != self.unit:
+            return NotImplemented
 
-            base = self.unit.logarithm.base
-            prefix = self.unit.logarithm.prefix
-            power_ratio = self.unit.power_ratio
-
-            left_exponent = _mul(self.magnitude, prefix.quantify())
-            right_exponent = _mul(other.magnitude, prefix.quantify())
-
-            left_magnitude = _pow(base, (left_exponent * power_ratio))
-            right_magnitude = _pow(base, (right_exponent * power_ratio))
-
-            magnitude = base * math.log(_sub(left_magnitude, right_magnitude), base)
-
-            return Level(magnitude, self.unit)
-
-        return NotImplemented
+        log = self.unit.logarithm
+        power = _sub(log._ratio(self.magnitude), log._ratio(other.magnitude))
+        return Level(log._magnitude(power), self.unit)
 
     def __mul__(self, other: Numeric) -> "Level":
         if isinstance(other, NUMERIC_CLASSES):
@@ -1722,12 +1707,9 @@ class Measurement:
         other_upper = other.measurand + other.uncertainty
 
         try:
-            overlaps_lower = self_lower <= other_lower <= self_upper
-            overlaps_upper = self_lower <= other_upper <= self_upper
+            return self_lower <= other_upper and other_lower <= self_upper
         except TypeError:
             return False
-
-        return overlaps_lower or overlaps_upper
 
     def __lt__(self, other: object) -> bool:
         if isinstance(other, Quantity):
@@ -1822,7 +1804,10 @@ class Measurement:
             return NotImplemented
 
         measurand = self.measurand * other.measurand
-        uncertainty = self._join_uncertainties(measurand, other)
+        uncertainty = math.hypot(
+            _mul(other.measurand.magnitude, self.uncertainty.magnitude),
+            _mul(self.measurand.magnitude, other.uncertainty.magnitude),
+        )
         return Measurement(measurand, uncertainty)
 
     __rmul__ = __mul__
@@ -1835,27 +1820,12 @@ class Measurement:
             return NotImplemented
 
         measurand = self.measurand / other.measurand
-        uncertainty = self._join_uncertainties(measurand, other)
-        return Measurement(measurand, uncertainty)
-
-    def _join_uncertainties(self, measurand: Quantity, other: "Measurement") -> float:
-        return math.sqrt(
-            _mul(
-                _pow(measurand.magnitude, 2),
-                (
-                    _add(
-                        _div(
-                            _pow(self.uncertainty.magnitude, 2),
-                            _pow(self.measurand.magnitude, 2),
-                        ),
-                        _div(
-                            _pow(other.uncertainty.magnitude, 2),
-                            _pow(other.measurand.magnitude, 2),
-                        ),
-                    )
-                ),
-            )
+        divisor = other.measurand.magnitude
+        uncertainty = math.hypot(
+            _div(self.uncertainty.magnitude, divisor),
+            _mul(measurand.magnitude, _div(other.uncertainty.magnitude, divisor)),
         )
+        return Measurement(measurand, uncertainty)
 
     def __rtruediv__(self, other: Union["Measurement", Quantity]) -> "Measurement":
         if isinstance(other, Quantity):
@@ -1871,19 +1841,13 @@ class Measurement:
             return NotImplemented
 
         measurand = self.measurand**exponent
-        uncertainty = math.sqrt(
-            _pow(
-                _mul(
-                    exponent,
-                    _mul(
-                        _pow(self.measurand.magnitude, 2),
-                        self.uncertainty.magnitude,
-                    ),
-                ),
-                2,
-            )
-        )
-        return Measurement(measurand, uncertainty)
+        # Constant and linear functions have constant derivatives. Evaluating
+        # x**(n - 1) at zero would divide by zero or raise Decimal(0) to zero.
+        if exponent in (0, 1):
+            derivative = exponent
+        else:
+            derivative = _mul(exponent, _pow(self.measurand.magnitude, exponent - 1))
+        return Measurement(measurand, _mul(derivative, self.uncertainty.magnitude))
 
 
 def approximately(
@@ -1996,6 +1960,7 @@ One.equals(1 * One)
 # https://en.wikipedia.org/wiki/Neper
 
 Neper = Logarithm(base=math.e, name="neper", symbol="Np")
+Neper._power_exponent = 2
 Octave = Logarithm(base=2, name="octave", symbol="oct")
 Bel = Logarithm(base=10, name="bel", symbol="bel")
 Decibel = (Prefix(10, -1) * Bel).alias(name="decibel", symbol="dB")

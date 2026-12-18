@@ -23,11 +23,6 @@ from measured.si import (
 from measured.us import Fahrenheit, Foot, Inch, Mile, Yard
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Conversion to the same unit rounds integers through a float",
-)
 @given(n=integers(), unit=base_units())
 @example(n=2**53 + 1, unit=Meter)
 def test_conversion_to_the_same_unit_preserves_integers(n: int, unit: Unit) -> None:
@@ -98,11 +93,6 @@ def test_converting_powers_of_angles(value: float, power: int) -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Reciprocal angles use the degree-to-radian factor without inverting it",
-)
 @given(value=magnitudes, power=integers(-4, -1))
 @example(value=1.0, power=-1)
 def test_converting_inverse_powers_of_angles(value: float, power: int) -> None:
@@ -135,11 +125,6 @@ def test_source_prefix_scales_the_reading_before_the_offset(millidegrees: int) -
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Conversion to millikelvin adds 273.15 instead of 273150",
-)
 @given(degrees=integers(-273, 1000))
 @example(degrees=0)
 def test_target_prefix_scales_the_temperature_offset(degrees: int) -> None:
@@ -148,11 +133,6 @@ def test_target_prefix_scales_the_temperature_offset(degrees: int) -> None:
     assert converted.magnitude == pytest.approx(degrees * 1000 + 273150)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Conversion of Fahrenheit per minute adds the Fahrenheit zero point",
-)
 @given(rate=magnitudes)
 @example(rate=0.0)
 def test_temperature_rates_convert_without_an_offset(rate: float) -> None:
@@ -170,11 +150,6 @@ def test_conversion_rejects_unrelated_dimensions(
         (value * source).in_unit(target)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ConversionNotFound,
-    reason="A failed lookup stays cached after the conversion is defined",
-)
 def test_defining_a_conversion_after_a_failed_lookup() -> None:
     stride = Length.unit("test stride", "stride")
     pace = Length.unit("test pace", "pace")
@@ -183,3 +158,17 @@ def test_defining_a_conversion_after_a_failed_lookup() -> None:
 
     stride.equals(2 * pace)
     assert (1 * stride).in_unit(pace).magnitude == 2
+
+
+@given(power=integers(-3, 3))
+@example(power=1)
+def test_angle_ratios_contribute_scale_when_dimensions_cancel(power: int) -> None:
+    unit = Meter * (Degree / Radian) ** power
+
+    assert (1 * unit).in_unit(Meter).magnitude == pytest.approx((pi / 180) ** power)
+    assert (1 * Meter).in_unit(unit).magnitude == pytest.approx((180 / pi) ** power)
+
+
+def test_unpaired_angle_factors_cannot_disappear() -> None:
+    with pytest.raises(ConversionNotFound):
+        (1 * Degree**2).in_unit(Radian)

@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 
 from measured import (
@@ -15,8 +17,20 @@ from measured import (
 )
 from measured.geometry import π
 from measured.physics import gₙ
-from measured.si import Degree, Meter, Minute, Newton, Pascal, Radian, Second
-from measured.us import PSI, Acre, Foot, Inch, Pica, Pound, PoundForce, Yard
+from measured.si import (
+    Celsius,
+    Degree,
+    Kelvin,
+    Meter,
+    Milli,
+    Minute,
+    Newton,
+    Pascal,
+    Radian,
+    Second,
+)
+from measured.systems import iec
+from measured.us import PSI, Acre, Foot, Inch, Mile, Pica, Pound, PoundForce, Yard
 
 
 def test_disallow_self_conversion() -> None:
@@ -64,10 +78,55 @@ def test_conversion_with_exponents() -> None:
     assert 1 * Foot**3 == 1728 * Inch**3
 
 
+def test_large_powers_ignore_unrelated_astronomical_scales() -> None:
+    converted = (1 * Meter**20).in_unit(iec.RackUnit**20)
+    assert converted.magnitude == pytest.approx(1 / 0.04445**20, rel=1e-14)
+
+
 def test_conversion_navigates_multiple_steps() -> None:
     # 1 Yard -> 36 Inch -> 216 Pica
     assert 1 * Yard == approximately(216 * Pica)
     assert 216 * Pica == approximately(1 * Yard)
+
+
+@pytest.mark.parametrize("n", [11, 2**53 + 1, 10**400])
+def test_integer_conversion_keeps_every_digit(n: int) -> None:
+    assert (n * 63360 * Inch).in_unit(Mile).magnitude == n
+    assert (n * Mile).in_unit(Inch).magnitude == n * 63360
+
+
+def test_fractional_result_outside_the_range_of_floats() -> None:
+    distance = (10**400 * Inch).in_unit(Foot)
+    assert distance.magnitude == Decimal(10**400) / 12
+
+
+def test_prefixes_preserve_integers_outside_the_range_of_floats() -> None:
+    distance = 10**400 * Meter
+    millimeters = distance.in_unit(Milli * Meter)
+    assert millimeters.magnitude == 10**403
+    assert millimeters.in_unit(Meter).magnitude == 10**400
+
+
+def test_decimal_conversion_uses_the_integer_ratio() -> None:
+    distance = Decimal("1.2") * Inch
+    assert distance.in_unit(Foot).magnitude == Decimal("0.1")
+
+
+def test_inverse_angle_in_a_compound_unit() -> None:
+    converted = (1 * Meter / Degree).in_unit(Meter / Radian)
+    assert converted.magnitude == pytest.approx(180 / π.magnitude)
+
+
+@pytest.mark.parametrize("power", [-1, 2])
+def test_powers_of_temperature_use_the_ratio_only(power: int) -> None:
+    assert (1 * Celsius**power).in_unit(Kelvin**power).magnitude == 1
+
+
+def test_redefining_a_scale_updates_the_conversion() -> None:
+    scale = Length.scale(5 * Meter, "test scale", "tscale")
+    assert (1 * scale).in_unit(Meter).magnitude == 6
+    conversions.translate(scale, 3 * Meter)
+    assert (1 * scale).in_unit(Meter).magnitude == 4
 
 
 def test_cancelling_units() -> None:

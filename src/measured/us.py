@@ -15,7 +15,7 @@ Attributes: Human-scale units of length
 
 Attributes: Survey units of length
 
-    Link (Unit): 33/50 feet
+    Link (Unit): 33/50 survey feet
     SurveyFoot (Unit): 1200/3937 meters
     Rod (Unit): 25 links
     Chain (Unit): 4 rods
@@ -48,6 +48,7 @@ from . import (
     Unit,
     Volume,
     avoirdupois,
+    conversions,
 )
 from .physics import gₙ
 from .si import (
@@ -98,36 +99,26 @@ Mile.equals(1.609344 * Kilo * Meter)
 
 # US Survey Units
 
-Link = Length.unit(name="link", symbol="li.")
-Link.equals(7.92 * Inch)
-Link.equals(33 / 50 * Foot)
-Link.equals(792 / 3937 * Meter)
+SurveyFoot = Length.unit("US survey foot", "US-survey-foot")
+conversions.equate(3937 * SurveyFoot, 1200 * Meter)
 
-SurveyFoot = Length.unit(name="US survey foot", symbol="US-survey-foot")
-SurveyFoot.equals(1200 / 3937 * Meter)
-SurveyFoot.equals(1.000002 * Foot)
+Link = Length.unit(name="link", symbol="li.")
+conversions.equate(50 * Link, 33 * SurveyFoot)
 
 Rod = Length.unit(name="rod", symbol="rd.")
 Rod.equals(25 * Link)
-Rod.equals(16.5 * SurveyFoot)
-Rod.equals(19800 / 3937 * Meter)
 
 Chain = Length.unit(name="chain", symbol="ch.")
 Chain.equals(4 * Rod)
-Chain.equals(66 * SurveyFoot)
-Chain.equals(79200 / 3937 * Meter)
 
 Furlong = Length.unit(name="furlong", symbol="fur.")
 Furlong.equals(10 * Chain)
-Furlong.equals(792 / 3937 * Kilo * Meter)
 
 StatuteMile = Length.unit(name="US statute mile", symbol="US-statute-mile")
 StatuteMile.equals(8 * Furlong)
-StatuteMile.equals(6336 / 3937 * Kilo * Meter)
 
 League = Length.unit(name="league", symbol="lea.")
 League.equals(3 * StatuteMile)
-League.equals(19008 / 3937 * Kilo * Meter)
 
 # Nautical Units
 

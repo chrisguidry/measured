@@ -1,3 +1,5 @@
+from math import e
+
 import pytest
 from pytest import approx
 
@@ -20,6 +22,8 @@ from measured.si import Deci, Meter, Micro, Milli, Volt, Watt
 
 def test_logarithmic_units_are_singletons() -> None:
     assert Logarithm(base=10) is Bel
+    assert Logarithm(base=e) is Neper
+    assert Logarithm(base=e, prefix=Milli) is Milli * Neper
     assert (Deci * Bel) is Decibel
 
 
@@ -126,22 +130,23 @@ def test_comparing_bels_to_decibels(bels: Numeric, decibels: Numeric) -> None:
 @pytest.mark.parametrize(
     "decibels, nepers",
     [
-        (10, 1.151277918),
+        (10, 1.1512925465),
         (8.685889638, 1),
-        (2, 0.2302555836),
-        (1, 0.1151277918),
-        (0.1, 0.0115127792),
-        (0.01, 0.0011512779),
+        (2, 0.2302585093),
+        (1, 0.1151292546),
+        (0.1, 0.0115129255),
+        (0.01, 0.0011512925),
         (0, 0),
-        (-1, -0.1151277918),
-        (-2, -0.2302555836),
+        (-1, -0.1151292546),
+        (-2, -0.2302585093),
         (-8.685889638, -1),
-        (-10, -1.151277918),
+        (-10, -1.1512925465),
     ],
 )
 def test_comparing_decibels_to_nepers(decibels: Numeric, nepers: Numeric) -> None:
-    assert nepers * Neper[1 * Watt] == approximately(decibels * dBW, within=1e5)
-    assert decibels * dBW == approximately(nepers * Neper[1 * Watt], within=1e5)
+    assert nepers * Neper[1 * Watt] == approximately(decibels * dBW)
+    assert decibels * dBW == approximately(nepers * Neper[1 * Watt])
+    assert 1000 * nepers * (Milli * Neper)[1 * Watt] == approximately(decibels * dBW)
 
 
 def test_logarithmic_addition() -> None:

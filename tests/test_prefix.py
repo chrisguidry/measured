@@ -1,9 +1,13 @@
+import json
+import pickle
+
 import pytest
 from hypothesis import example, given
 
 from measured import IdentityPrefix, One, Prefix, Quantity, approximately
 from measured.hypothesis import prefixes
 from measured.iec import Bit, Kibi, Mebi
+from measured.json import codecs_installed
 from measured.si import Ampere, Deci, Kilo, Mega, Meter, Micro, Milli, Ohm, Second, Volt
 
 
@@ -74,6 +78,42 @@ def test_can_multiply_prefixes_with_different_bases() -> None:
     assert iec_first == approximately(si_first)
     assert iec_first == approximately(5120000000 * Meter)
     assert si_first == approximately(5120000000 * Meter)
+
+
+@given(a=prefixes(), b=prefixes(), c=prefixes())
+@example(a=Kibi, b=Mega, c=Milli)
+def test_prefix_products_are_associative(a: Prefix, b: Prefix, c: Prefix) -> None:
+    assert (a * b) * c is a * (b * c)
+
+
+@given(a=prefixes(), b=prefixes())
+@example(a=Mega, b=Kibi)
+def test_prefix_division_cancels(a: Prefix, b: Prefix) -> None:
+    assert (a * b) / a is b
+    assert (a / b) * b is a
+
+
+def test_mixed_prefix_scales_are_exact() -> None:
+    assert (Kibi * Mega).quantify() == 1_024_000_000
+    assert (Mega / Kibi).quantify() == 976.5625
+
+
+def test_mixed_prefix_roots() -> None:
+    assert (Mebi / Mega).root(2) is Kibi / Kilo
+    assert (Kibi / Kilo) ** 2 is Mebi / Mega
+
+
+def test_mixed_prefix_roots_require_all_exponents_to_divide() -> None:
+    with pytest.raises(ValueError):
+        (Mebi * Kilo).root(2)
+
+
+def test_mixed_prefix_serialization() -> None:
+    prefix = Kibi / Kilo
+    assert eval(repr(prefix)) is prefix
+    assert pickle.loads(pickle.dumps(prefix)) is prefix
+    with codecs_installed():
+        assert json.loads(json.dumps(prefix)) is prefix
 
 
 def test_can_divide_prefixes_with_same_base() -> None:
@@ -163,3 +203,12 @@ def test_whole_power_roots_only() -> None:
 def test_prefixes_invert_properly() -> None:
     assert Mega * (Meter**-1) == (Micro * Meter) ** -1
     assert (Micro * Meter) ** -1 == Mega * (Meter**-1)
+
+
+@pytest.mark.parametrize("magnitude", [5, 5.0])
+def test_prefix_scaling_matches_conversion_without_intermediate_rounding(
+    magnitude: int | float,
+) -> None:
+    value = magnitude * (Micro * Meter)
+    assert value.unprefixed().magnitude == 5 / 1_000_000
+    assert (magnitude * Micro * Meter).magnitude == value.in_unit(Meter).magnitude

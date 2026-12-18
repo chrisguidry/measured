@@ -1,4 +1,5 @@
 from measured import One, avoirdupois, troy
+from measured.si import Gram
 
 
 def test_grain_is_the_same() -> None:
@@ -17,7 +18,7 @@ def test_troy_ounce_ratio() -> None:
 
 
 def test_troy_ounce_conversion() -> None:
-    _ = (1 * troy.Ounce).in_unit(
+    assert (1 * troy.Ounce).in_unit(
         avoirdupois.Ounce
     ) == 1.0971428571428572 * avoirdupois.Ounce
 
@@ -28,3 +29,9 @@ def test_troy_ounce_conversion() -> None:
 
 def test_troy_ounce_percentage() -> None:
     assert (1 * troy.Ounce) / (1 * avoirdupois.Ounce) == 1.0971428571428572 * One
+
+
+def test_troy_mass_uses_the_same_grain_as_avoirdupois() -> None:
+    assert (1 * troy.Ounce).in_unit(Gram).magnitude == 31.1034768
+    assert (1 * troy.Pound).in_unit(Gram).magnitude == 373.2417216
+    assert 7000 * troy.Grain == 1 * avoirdupois.Pound

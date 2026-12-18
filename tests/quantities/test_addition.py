@@ -113,22 +113,12 @@ def test_integer_arithmetic_in_the_same_unit(a: int, b: int, unit: Unit) -> None
     assert (a * unit - b * unit).magnitude == a - b
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Adding quantities in the same unit rounds integer sums above 2**53",
-)
 @given(n=integers(2**53, 2**63), unit=base_units())
 @example(n=2**53, unit=Meter)
 def test_adding_one_to_a_large_integer(n: int, unit: Unit) -> None:
     assert (n * unit + 1 * unit).magnitude == n + 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Subtracting quantities in the same unit rounds integer differences above 2**53",
-)
 @given(n=integers(2**53, 2**63), unit=base_units())
 @example(n=2**53 + 2, unit=Meter)
 def test_subtracting_one_from_a_large_integer(n: int, unit: Unit) -> None:

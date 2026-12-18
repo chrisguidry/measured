@@ -37,9 +37,6 @@ def test_inverse(identity: Quantity, a: Quantity) -> None:
 
 @given(a=quantities(), b=quantities())
 def test_commutativity(a: Quantity, b: Quantity) -> None:
-    # Changing a prefix's base introduces rounding through logarithms.
-    bases = {a.unit.prefix.base, b.unit.prefix.base}
-    assume(0 in bases or len(bases) == 1)
     assert a * b == b * a
 
 
@@ -50,12 +47,8 @@ def test_commutativity_with_binary_and_decimal_prefixes(
 ) -> None:
     left = a * Byte
     right = b * unit
-    product = (left * right).unprefixed()
-    reversed_product = (right * left).unprefixed()
-    assert product.unit is reversed_product.unit
-    assert product.magnitude == pytest.approx(
-        reversed_product.magnitude, rel=1e-12, abs=0
-    )
+    assert left * right == right * left
+    assert (left * right).unit is (right * left).unit
 
 
 @given(

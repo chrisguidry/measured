@@ -205,10 +205,18 @@ def test_hashing(quantity: Quantity) -> None:
 
     unequal = Quantity(quantity.magnitude + 1, quantity.unit)
     assert quantity is not unequal
-    assume(hash(quantity.magnitude) != hash(unequal.magnitude))
-    assert hash(quantity) != hash(unequal)
+    assume(quantity.magnitude != unequal.magnitude)
+    assert quantity != unequal
 
     assert {quantity, equal, unequal} == {quantity, unequal}
     assert {quantity: "hi"}[quantity] == "hi"
     assert {quantity: "hi"}[equal] == "hi"
     assert {quantity: "hi"}.get(unequal) is None
+
+
+def test_unprefixed_quantity_has_an_independent_magnitude() -> None:
+    original = 5 * Meter
+    result = original.unprefixed()
+    result.magnitude = 8
+
+    assert original.magnitude == 5

@@ -144,3 +144,18 @@ def test_nautical_measures_approximate(
 ) -> None:
     assert left == approximately(right, within)
     assert right == approximately(left, within)
+
+
+def test_survey_lengths_use_survey_feet_consistently() -> None:
+    assert 50 * Link == 33 * SurveyFoot
+    assert (50 * Link).in_unit(Foot).magnitude == pytest.approx(
+        33 * 1200 / 3937 / 0.3048, rel=1e-13
+    )
+    assert (40 * Rod).in_unit(Mile).magnitude == pytest.approx(
+        40 * 19800 / 3937 / 1609.344, rel=1e-13
+    )
+
+
+def test_survey_foot_conversion_avoids_intermediate_overflow() -> None:
+    meters = (1e308 * SurveyFoot).in_unit(Meter)
+    assert meters.magnitude == pytest.approx(1e308 * (1200 / 3937))

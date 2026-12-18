@@ -13,7 +13,7 @@ from measured.si import (
     Minute,
     Second,
 )
-from measured.us import Inch, Mile, Pound, Yard
+from measured.us import Inch, Mile, Pound, SurveyFoot
 
 # https://en.wikipedia.org/wiki/FFF_system
 
@@ -23,7 +23,7 @@ def test_furlong() -> None:
     assert Furlong.name == "furlong"
     assert Furlong.symbol == "fur."
     assert 1 * Furlong == approximately(201.168 * Meter, 3e-6)
-    assert 1 * Furlong == 220 * Yard
+    assert 1 * Furlong == 660 * SurveyFoot
 
 
 def test_firkin() -> None:
