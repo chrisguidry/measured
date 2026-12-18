@@ -1293,7 +1293,7 @@ class Quantity:
         # Decimal treats zero to the zeroth power as an invalid operation.
         if power == 0:
             return 1 * One
-        return Quantity(self.magnitude**power, self.unit**power)
+        return Quantity(_pow(self.magnitude, power), self.unit**power)
 
     def root(self, degree: int) -> "Quantity":
         """Returns the nth root of this Quantity"""

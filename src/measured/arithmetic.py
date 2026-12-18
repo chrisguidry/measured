@@ -1,6 +1,6 @@
 """Scalar arithmetic for quantity magnitudes and unit scales."""
 
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
 from math import hypot, isfinite, isqrt, ulp
 from sys import float_info
@@ -50,12 +50,24 @@ def _div(left: Numeric, right: Numeric) -> Numeric:
         return _decimal(_reading(left) / _reading(right))
     if isinstance(left, Decimal) or isinstance(right, Decimal):
         return Decimal(left) / Decimal(right)
-    return left / right
+    try:
+        return left / right
+    except OverflowError:
+        # Mixed division converts the integer to float before dividing.
+        # Its ratio to the float can still fit, even in the subnormal range.
+        return float(Fraction(left) / Fraction(right))
 
 
 def _pow(base: Numeric, exponent: Numeric) -> Numeric:
     if isinstance(base, Decimal) or isinstance(exponent, Decimal):
         return Decimal(base) ** Decimal(exponent)
+    if isinstance(base, int) and isinstance(exponent, int) and exponent < 0:
+        # Avoid constructing an unbounded denominator once the reciprocal
+        # is at most half the smallest subnormal float.
+        bits = (base.bit_length() - 1) * -exponent
+        if bits > float_info.mant_dig - float_info.min_exp:
+            return -0.0 if base < 0 and exponent % 2 else 0.0
+        return 1 / base**-exponent
     return base**exponent
 
 
@@ -63,13 +75,33 @@ def _root(value: Numeric, degree: int) -> Numeric:
     if degree == 1:
         return value
 
-    if value < 0:
-        if degree % 2 == 0:
-            raise ValueError("A negative magnitude has no real even root")
-        return -_root(-value, degree)
+    if value < 0 and degree % 2 == 0:
+        raise ValueError("A negative magnitude has no real even root")
 
-    if isinstance(value, Decimal):
-        return value ** (Decimal(1) / degree)
+    if isinstance(value, int) and degree == 2:
+        side = isqrt(value)
+        if side * side == value:
+            return side
+
+    if isinstance(value, Decimal) or (
+        isinstance(value, int) and abs(value) > float_info.max
+    ):
+        # Extra digits in the exponent keep a rounded 1/3 from pushing
+        # an exact cube root below a boundary under directed rounding.
+        with localcontext() as context:
+            context.rounding = ROUND_HALF_EVEN
+            context.prec = max(context.prec, float_info.dig) + 20
+            exponent = Decimal(1) / degree
+            context.prec -= 10
+            magnitude = Decimal(value)
+            root = magnitude.copy_abs() ** exponent
+        signed = root.copy_sign(magnitude)
+        if isinstance(value, Decimal) or root > float_info.max:
+            return +signed
+        return float(signed)
+
+    if value < 0:
+        return -_root(-value, degree)
     return value ** (1 / degree)
 
 
