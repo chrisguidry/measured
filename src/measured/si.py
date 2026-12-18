@@ -254,14 +254,16 @@ Day.equals(24 * Hour)
 Dalton = Mass.unit("dalton", "Da")
 Dalton.equals(1.66053906660e-27 * Kilogram)
 
+# Da and u name the same mass, so they must share a kilogram value.
+# https://www.nist.gov/pml/special-publication-330/sp-330-section-4
+UnifiedAtomicMass = Mass.unit("unified atomic mass", "u")
+UnifiedAtomicMass.equals(1 * Dalton)
+
 Tonne = Mass.unit("tonne", "t")
 Tonne.equals(1000 * Kilogram)
 
 ElectronVolt = Energy.unit("electron-volt", "eV")
 ElectronVolt.equals(1.602176634e-19 * Joule)
-
-UnifiedAtomicMass = Mass.unit("unified atomic mass", "u")
-UnifiedAtomicMass.equals(1.660538782e-27 * Kilogram)
 
 # Angles
 Degree = PlaneAngle.unit("degree", "°")

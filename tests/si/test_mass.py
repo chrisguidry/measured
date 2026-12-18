@@ -1,7 +1,17 @@
 import pytest
 
-from measured import Quantity
-from measured.si import Giga, Gram, Kilo, Kilogram, Mega, Milli
+from measured import One, Quantity, Unit
+from measured.si import (
+    Dalton,
+    Giga,
+    Gram,
+    Kilo,
+    Kilogram,
+    Mega,
+    Milli,
+    Mole,
+    UnifiedAtomicMass,
+)
 
 
 @pytest.mark.parametrize(
@@ -22,3 +32,16 @@ def test_kilogram_and_gram_equivalent(grams: Quantity, kilograms: Quantity) -> N
     they are derived as separate units in order to simplify the energy-related units"""
     assert grams == kilograms
     assert kilograms == grams
+
+
+@pytest.mark.parametrize("factor", [One, Mole])
+def test_dalton_and_unified_atomic_mass(factor: Unit) -> None:
+    assert 1 * Dalton * factor == 1 * UnifiedAtomicMass * factor
+    assert (1 * Dalton * factor).in_unit(Kilogram * factor) == (
+        1 * UnifiedAtomicMass * factor
+    ).in_unit(Kilogram * factor)
+
+
+def test_atomic_mass_symbols() -> None:
+    assert Unit.parse("Da") is Dalton
+    assert Unit.parse("u") is UnifiedAtomicMass
