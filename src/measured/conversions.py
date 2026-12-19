@@ -141,11 +141,16 @@ class ConversionNotFound(ValueError):
 
 def convert(quantity: Quantity, other_unit: Unit) -> Quantity:
     """Converts the given quantity into another unit, if possible"""
-    if quantity.unit is other_unit:
-        return Quantity(quantity.magnitude, other_unit)
-
-    path = _plan_conversion(quantity.unit, other_unit)
-    return Quantity(_convert_magnitude(quantity.magnitude, path), other_unit)
+    # Read slots directly on the common path. Subclasses can override either
+    # property, so their public readings must still drive the arithmetic.
+    if type(quantity) is Quantity:
+        magnitude, unit = quantity._magnitude, quantity._unit
+    else:
+        magnitude, unit = quantity.magnitude, quantity.unit
+    if unit is not other_unit:
+        path = _plan_conversion(unit, other_unit)
+        magnitude = _convert_magnitude(magnitude, path)
+    return Quantity(magnitude, other_unit)
 
 
 def _integer_result(transform: _Affine, numerator: int, denominator: int) -> Numeric:
@@ -180,16 +185,21 @@ def convert_interval(quantity: Quantity, other_unit: Unit) -> Quantity:
 
 def combine(left: Quantity, right: Quantity, *, subtract: bool) -> Quantity:
     """Add or subtract in the left unit, rounding only the final reading."""
-    a, b = left.magnitude, right.magnitude
+    if type(left) is Quantity and type(right) is Quantity:
+        a, b = left._magnitude, right._magnitude
+        left_unit, right_unit = left._unit, right._unit
+    else:
+        a, b = left.magnitude, right.magnitude
+        left_unit, right_unit = left.unit, right.unit
     # Fractions discard significant trailing zeros in Decimal readings.
     # Only floats need normalization when the units already agree.
-    same_unit = left.unit is right.unit
+    same_unit = left_unit is right_unit
     if same_unit and not isinstance(a, float) and not isinstance(b, float):
-        return Quantity(_sub(a, b) if subtract else _add(a, b), left.unit)
+        return Quantity(_sub(a, b) if subtract else _add(a, b), left_unit)
 
-    path = _plan_conversion(right.unit, left.unit)
+    path = _plan_conversion(right_unit, left_unit)
     magnitude = _combine_magnitudes(a, b, path, same_unit, subtract=subtract)
-    return Quantity(magnitude, left.unit)
+    return Quantity(magnitude, left_unit)
 
 
 def _combine_magnitudes(
@@ -231,12 +241,20 @@ def comparable(left: Quantity, right: Quantity) -> tuple[Numeric, Numeric]:
     """Express both magnitudes on the same scale in either operand order."""
     # Always compare in the earlier unit. Converting a rounded value back
     # through a reciprocal can otherwise make a == b disagree with b == a.
-    reverse = left.unit._order < right.unit._order
+    if type(left) is Quantity and type(right) is Quantity:
+        a, b = left._magnitude, right._magnitude
+        left_unit, right_unit = left._unit, right._unit
+    else:
+        a, b = left.magnitude, right.magnitude
+        left_unit, right_unit = left.unit, right.unit
+    if left_unit is right_unit and type(a) is type(b):
+        return a, b
+    reverse = left_unit._order < right_unit._order
     if reverse:
-        left, right = right, left
+        left_unit, right_unit = right_unit, left_unit
+        a, b = b, a
 
-    a, b = left.magnitude, right.magnitude
-    plan = _plan_conversion(left.unit, right.unit)
+    plan = _plan_conversion(left_unit, right_unit)
     affine = plan.affine
     if affine is not None:
         _, p, offset, q = affine
@@ -262,7 +280,8 @@ def comparable(left: Quantity, right: Quantity) -> tuple[Numeric, Numeric]:
                 m, f = _conversion_ratio(b)
                 x, y = (n * p + d * offset) * f, m * q * d
             return (y, x) if reverse else (x, y)
-    converted = left.in_unit(right.unit).magnitude
+    source = right if reverse else left
+    converted = source.in_unit(right_unit).magnitude
     return (b, converted) if reverse else (converted, b)
 
 

@@ -1346,52 +1346,58 @@ class Quantity:
         return NotImplemented
 
     def __mul__(self, other: Union["Quantity", "Unit", Numeric]) -> "Quantity":
-        if isinstance(other, Unit):
-            return Quantity(self._magnitude, self._unit * other)
-
-        if isinstance(other, Quantity):
+        if type(other) is Quantity and type(self) is Quantity:
             x, y = self._magnitude, other._magnitude
-            if (type(x) is int or type(x) is float) and (
-                type(y) is int or type(y) is float
-            ):
-                product = x * y
-            else:
-                product = _mul(x, y)
-            return Quantity(product, self._unit * other._unit)
+            left_unit, right_unit = self._unit, other._unit
+        elif isinstance(other, Quantity):
+            x, y = self.magnitude, other.magnitude
+            left_unit, right_unit = self.unit, other.unit
+        elif isinstance(other, Unit):
+            return Quantity(self.magnitude, self.unit * other)
+        elif isinstance(other, NUMERIC_CLASSES):
+            return Quantity(_mul(self.magnitude, other), self.unit)
+        else:
+            return NotImplemented
 
-        if isinstance(other, NUMERIC_CLASSES):
-            return Quantity(_mul(self._magnitude, other), self._unit)
-
-        return NotImplemented
+        if (type(x) is int or type(x) is float) and (
+            type(y) is int or type(y) is float
+        ):
+            product = x * y
+        else:
+            product = _mul(x, y)
+        return Quantity(product, left_unit * right_unit)
 
     __rmul__ = __mul__
 
     def __truediv__(self, other: Union["Quantity", "Unit", Numeric]) -> "Quantity":
-        if isinstance(other, Unit):
-            return Quantity(self._magnitude, self._unit / other)
-
-        if isinstance(other, Quantity):
+        if type(other) is Quantity and type(self) is Quantity:
             x, y = self._magnitude, other._magnitude
-            if (type(x) is int or type(x) is float) and (
-                type(y) is int or type(y) is float
-            ):
-                try:
-                    quotient = x / y
-                except OverflowError:
-                    # Converting an integer can overflow even when the quotient fits.
-                    pass
-                else:
-                    return Quantity(quotient, self._unit / other._unit)
-            return Quantity(_div(x, y), self._unit / other._unit)
+            left_unit, right_unit = self._unit, other._unit
+        elif isinstance(other, Quantity):
+            x, y = self.magnitude, other.magnitude
+            left_unit, right_unit = self.unit, other.unit
+        elif isinstance(other, Unit):
+            return Quantity(self.magnitude, self.unit / other)
+        elif isinstance(other, NUMERIC_CLASSES):
+            return Quantity(_div(self.magnitude, other), self.unit)
+        else:
+            return NotImplemented
 
-        if isinstance(other, NUMERIC_CLASSES):
-            return Quantity(_div(self._magnitude, other), self._unit)
-
-        return NotImplemented
+        if (type(x) is int or type(x) is float) and (
+            type(y) is int or type(y) is float
+        ):
+            try:
+                quotient = x / y
+            except OverflowError:
+                # Converting an integer can overflow even when the quotient fits.
+                pass
+            else:
+                return Quantity(quotient, left_unit / right_unit)
+        return Quantity(_div(x, y), left_unit / right_unit)
 
     def __rtruediv__(self, other: Numeric) -> "Quantity":
         if isinstance(other, NUMERIC_CLASSES):
-            return Quantity(_div(other, self._magnitude), self._unit**-1)
+            return Quantity(_div(other, self.magnitude), self.unit**-1)
 
         return NotImplemented
 
@@ -1399,36 +1405,36 @@ class Quantity:
         # Decimal treats zero to the zeroth power as an invalid operation.
         if power == 0:
             return 1 * One
-        return Quantity(_pow(self._magnitude, power), self._unit**power)
+        return Quantity(_pow(self.magnitude, power), self.unit**power)
 
     def root(self, degree: int) -> "Quantity":
         """Returns the nth root of this Quantity"""
         if degree == 0:
             return 1 * One
-        unit = self._unit.root(degree)
-        return Quantity(_root(self._magnitude, degree), unit)
+        unit = self.unit.root(degree)
+        return Quantity(_root(self.magnitude, degree), unit)
 
     def __neg__(self) -> "Quantity":
-        return Quantity(-self._magnitude, self._unit)
+        return Quantity(-self.magnitude, self.unit)
 
     def __pos__(self) -> "Quantity":
-        return Quantity(+self._magnitude, self._unit)
+        return Quantity(+self.magnitude, self.unit)
 
     def __abs__(self) -> "Quantity":
-        absolute = abs(self._magnitude)
+        absolute = abs(self.magnitude)
         assert isinstance(absolute, NUMERIC_CLASSES)
-        return Quantity(absolute, self._unit)
+        return Quantity(absolute, self.unit)
 
     def __eq__(self, other: Any) -> bool:
-        if isinstance(other, Level):
+        if type(self) is Quantity and type(other) is Quantity:
+            if self._unit is other._unit:
+                x, y = self._magnitude, other._magnitude
+                if type(x) is type(y):
+                    return x == y
+        elif isinstance(other, Level):
             other = other.quantify()
-
-        if not isinstance(other, Quantity):
+        elif not isinstance(other, Quantity):
             return NotImplemented
-
-        x, y = self._magnitude, other._magnitude
-        if self._unit is other._unit and type(x) is type(y):
-            return x == y
 
         try:
             left, right = conversions.comparable(self, other)
@@ -1437,15 +1443,15 @@ class Quantity:
         return left == right
 
     def __lt__(self, other: Any) -> bool:
-        if isinstance(other, Level):
+        if type(self) is Quantity and type(other) is Quantity:
+            if self._unit is other._unit:
+                x, y = self._magnitude, other._magnitude
+                if type(x) is type(y):
+                    return x < y
+        elif isinstance(other, Level):
             other = other.quantify()
-
-        if not isinstance(other, Quantity):
+        elif not isinstance(other, Quantity):
             return NotImplemented
-
-        x, y = self._magnitude, other._magnitude
-        if self._unit is other._unit and type(x) is type(y):
-            return x < y
 
         try:
             left, right = conversions.comparable(self, other)
