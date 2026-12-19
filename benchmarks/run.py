@@ -39,12 +39,14 @@ def select_libraries(
 ) -> list[str]:
     if args.lists:
         for library in args.library or ():
-            if library not in CORE:
+            if library not in (*CORE, "column"):
                 parser.error(f"{library} does not support --lists")
         return list(dict.fromkeys(args.library or CORE))
 
     libraries = []
     for library in dict.fromkeys(args.library or LIBRARIES):
+        if library == "column":
+            parser.error("--library column requires --lists")
         # Every case has a native implementation and runs on both measured
         # revisions. Ask each peer which cases it supports before timing any.
         if args.case and library not in CORE:
@@ -68,7 +70,7 @@ def main() -> None:
     parser.add_argument(
         "--baseline", default="origin/main", help="Local Git ref to compare"
     )
-    parser.add_argument("--library", action="append", choices=LIBRARIES)
+    parser.add_argument("--library", action="append", choices=(*LIBRARIES, "column"))
     parser.add_argument("--lists", action="store_true", help="Time list operations")
     scalars = workloads("native")
     parser.add_argument(
@@ -130,7 +132,7 @@ def main() -> None:
     metadata.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
     with TemporaryDirectory() as temp:
-        sources = {"measured": ROOT / "src"}
+        sources = {"measured": ROOT / "src", "column": ROOT / "src"}
         if baseline:
             archive = git("archive", "--format=zip", baseline, "src/measured")
             with ZipFile(BytesIO(archive)) as snapshot:
@@ -140,12 +142,11 @@ def main() -> None:
         for library in libraries:
             print(f"Running {library}", flush=True)
             command = [sys.executable, str(Path(__file__).with_name("runner.py"))]
+            command.extend(
+                ["--library", "measured" if library == "baseline" else library]
+            )
             if library in sources:
-                command.extend(
-                    ["--library", "measured", "--source", str(sources[library])]
-                )
-            else:
-                command.extend(["--library", library])
+                command.extend(["--source", str(sources[library])])
             command.extend(["-o", str(output / f"{library}.json"), *flags])
             subprocess.run(command, check=True, timeout=3600)
 

@@ -1,0 +1,179 @@
+from collections.abc import Callable, Sequence
+from decimal import Decimal, localcontext
+from math import inf, nan
+from operator import add, truediv
+from typing import Any, assert_type
+
+import pytest
+from hypothesis import example, given
+from hypothesis.strategies import decimals, integers, lists, one_of, tuples
+
+from measured import Numeric, Prefix, Quantities, Quantity, Unit
+from measured.conversions import ConversionNotFound
+from measured.si import Celsius, Degree, Kilo, Meter, Milli, Radian, Second
+from measured.us import Fahrenheit
+
+counts = integers(-1_000_000, 1_000_000)
+readings = one_of(counts, counts.map(lambda n: n / 10), decimals(-100, 100, places=2))
+
+
+@given(values=lists(readings))
+def test_column_is_a_sequence_of_quantities(values: list[Numeric]) -> None:
+    column = assert_type(values * Meter, Quantities)
+
+    assert isinstance(column, Sequence)
+    assert column.unit is Meter
+    assert column.magnitudes == tuple(values)
+    assert list(column) == [v * Meter for v in values]
+
+
+def test_constructor_copies_the_input() -> None:
+    values = [1, 2]
+    column = Quantities(values, Meter)
+    values[0] = 3
+
+    assert column.magnitudes == (1, 2)
+
+
+def test_column_is_immutable() -> None:
+    column = (1, 2) * Meter
+
+    with pytest.raises(AttributeError):
+        column.unit = Second  # ty: ignore[invalid-assignment] tests immutability
+    with pytest.raises(AttributeError):
+        column.magnitudes = ()  # ty: ignore[invalid-assignment] tests immutability
+
+
+def test_index_and_slice_keep_the_unit() -> None:
+    column = assert_type(range(5) * Meter, Quantities)
+
+    assert assert_type(column[-1], Quantity) == 4 * Meter
+    assert assert_type(column[::-2], Quantities).magnitudes == (4, 2, 0)
+    assert column[:0].unit is Meter
+    with pytest.raises(IndexError):
+        _ = column[5]
+
+
+@pytest.mark.parametrize("values", ["", "12", b"12", bytearray(b"12"), [1, "2"]])
+def test_only_numbers_are_magnitudes(values: Any) -> None:
+    with pytest.raises(TypeError):
+        Quantities(values, Meter)
+    with pytest.raises(TypeError):
+        _ = values * Meter
+
+
+def test_constructor_requires_a_unit() -> None:
+    with pytest.raises(TypeError):
+        Quantities([], "m")  # ty: ignore[invalid-argument-type] tests invalid unit
+
+
+def assert_readings(column: Quantities, unit: Unit, expected: list[Quantity]) -> None:
+    assert column.unit is unit
+    assert tuple(map(repr, column.magnitudes)) == tuple(
+        repr(q.magnitude) for q in expected
+    )
+    assert tuple(map(type, column.magnitudes)) == tuple(
+        type(q.magnitude) for q in expected
+    )
+
+
+@pytest.mark.parametrize(
+    "source, target", [(Meter, Kilo * Meter), (Fahrenheit, Celsius), (Degree, Radian)]
+)
+@given(values=lists(readings))
+def test_convert(values: list[Numeric], source: Unit, target: Unit) -> None:
+    converted = (values * source).in_unit(target)
+
+    assert_readings(converted, target, [(v * source).in_unit(target) for v in values])
+
+
+@pytest.mark.parametrize(
+    "left, right",
+    [(Meter, Meter), (Meter, Milli * Meter), (Celsius, Fahrenheit), (Radian, Degree)],
+)
+@given(pairs=lists(tuples(readings, readings)))
+@example(pairs=[(2**55, 1 - 1000 * 2**55)])
+def test_add(pairs: list[tuple[Numeric, Numeric]], left: Unit, right: Unit) -> None:
+    a = [x for x, _ in pairs] * left
+    b = [y for _, y in pairs] * right
+
+    assert_readings(a + b, left, [x * left + y * right for x, y in pairs])
+
+
+@given(trips=lists(tuples(readings, integers(1, 1000))))
+@example(trips=[(-0.0, 1), (Decimal("0.1"), 3)])
+def test_divide(trips: list[tuple[Numeric, int]]) -> None:
+    distances = [x for x, _ in trips] * Meter
+    durations = [y / 10 for _, y in trips] * Second
+
+    expected = [(x * Meter) / (y / 10 * Second) for x, y in trips]
+    assert_readings(distances / durations, Meter / Second, expected)
+
+
+@given(values=lists(readings))
+@example(values=[])
+@example(values=[1e20, 1, -1e20])
+@example(values=[Decimal("1.200"), Decimal("-0.10")])
+def test_sum_is_left_to_right(values: list[Numeric]) -> None:
+    total = (values * Meter).sum()
+    expected = sum([v * Meter for v in values], 0 * Meter)
+
+    assert total.unit is Meter
+    assert repr(total.magnitude) == repr(expected.magnitude)
+    assert type(total.magnitude) is type(expected.magnitude)
+
+
+@pytest.mark.parametrize("unit", [Meter, Kilo * Meter])
+def test_special_values(unit: Unit) -> None:
+    values = [-0.0, inf, -inf, nan]
+    column = values * Meter
+
+    assert_readings(
+        column.in_unit(unit), unit, [(v * Meter).in_unit(unit) for v in values]
+    )
+    assert_readings(
+        [1] * len(values) * unit + column, unit, [1 * unit + v * Meter for v in values]
+    )
+
+
+def test_sum_respects_decimal_precision() -> None:
+    values = [Decimal("123.45"), Decimal("-123.45")]
+    with localcontext(prec=3):
+        assert (values * Meter).sum().magnitude == sum(
+            [x * Meter for x in values], 0 * Meter
+        ).magnitude
+
+
+@pytest.mark.parametrize("operation", [add, truediv])
+def test_lengths_must_match(operation: Callable[..., Any]) -> None:
+    with pytest.raises(ValueError, match="2.*1"):
+        operation([1, 2] * Meter, [0] * Meter)
+
+
+@pytest.mark.parametrize("operation", [add, truediv])
+def test_scalar_operands_are_unsupported(operation: Callable[..., Any]) -> None:
+    with pytest.raises(TypeError):
+        operation([1] * Meter, 1 * Meter)
+
+
+def test_zero_divisor() -> None:
+    with pytest.raises(ZeroDivisionError):
+        _ = ([3] * Meter) / ([0] * Second)
+
+
+@pytest.mark.parametrize("values", [[], [1]])
+def test_incompatible_units(values: list[int]) -> None:
+    distances = values * Meter
+    with pytest.raises(ConversionNotFound):
+        distances.in_unit(Second)
+    with pytest.raises(ConversionNotFound):
+        _ = distances + values * Second
+
+
+@pytest.mark.parametrize("values", [[], [1, 2]])
+def test_integer_addition_never_evaluates_a_shared_prefix(values: list[int]) -> None:
+    unit = Prefix(10, 310.5) * Meter
+    column = values * unit
+
+    assert (column + column).magnitudes == tuple(2 * v for v in values)
+    assert column.sum().magnitude == sum(values)

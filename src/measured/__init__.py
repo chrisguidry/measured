@@ -164,6 +164,7 @@ from typing import (
     Set,
     Tuple,
     Type,
+    TypeVar,
     Union,
     cast,
     overload,
@@ -540,6 +541,8 @@ class Dimension:
 
 
 from .prefix import Prefix as Prefix  # noqa: E402
+
+_Magnitude = TypeVar("_Magnitude", bound=Numeric)
 
 
 class Unit:
@@ -955,14 +958,25 @@ class Unit:
     @overload
     def __mul__(self, other: Numeric) -> "Quantity": ...  # pragma: no cover
 
-    def __mul__(self, other: Union["Unit", Numeric]) -> Union["Unit", "Quantity"]:
+    @overload
+    def __mul__(
+        self, other: list[_Magnitude] | tuple[Numeric, ...] | range
+    ) -> "Quantities": ...  # pragma: no cover
+
+    def __mul__(
+        self,
+        other: Union["Unit", Numeric, list[_Magnitude], tuple[Numeric, ...], range],
+    ) -> Union["Unit", "Quantity", "Quantities"]:
         if isinstance(other, NUMERIC_CLASSES):
             return Quantity(other, self)
 
-        if not isinstance(other, Unit):
-            return NotImplemented
+        if isinstance(other, Unit):
+            return Unit._multiply(self, other)
 
-        return Unit._multiply(self, other)
+        if isinstance(other, (list, tuple, range)):
+            return Quantities(other, self)
+
+        return NotImplemented
 
     __rmul__ = __mul__
 
@@ -2101,6 +2115,7 @@ One = Number.unit(name="one", symbol="1")
 
 
 from . import conversions  # noqa: E402
+from .columns import Quantities as Quantities  # noqa: E402
 from .parsing import parser  # noqa: E402
 
 One.equals(1 * One)
