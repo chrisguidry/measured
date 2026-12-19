@@ -19,6 +19,12 @@ def _mixed_readings(left: Numeric, right: Numeric) -> bool:
     )
 
 
+def _reading_ratio(value: Numeric) -> tuple[int, int]:
+    if isinstance(value, float):
+        return _float_ratio(value)
+    return value.as_integer_ratio()
+
+
 def _decimal(value: Fraction) -> Decimal:
     return Decimal(value.numerator) / value.denominator
 
@@ -38,7 +44,9 @@ def _sub(left: Numeric, right: Numeric) -> Numeric:
 def _mul(left: Numeric, right: Numeric) -> Numeric:
     if isinstance(left, Decimal) or isinstance(right, Decimal):
         if _mixed_readings(left, right):
-            return _decimal(_reading(left) * _reading(right))
+            x, dx = _reading_ratio(left)
+            y, dy = _reading_ratio(right)
+            return _decimal(Fraction(x * y, dx * dy))
         return Decimal(left) * Decimal(right)
     return left * right
 
@@ -46,7 +54,9 @@ def _mul(left: Numeric, right: Numeric) -> Numeric:
 def _div(left: Numeric, right: Numeric) -> Numeric:
     if isinstance(left, Decimal) or isinstance(right, Decimal):
         if right and _mixed_readings(left, right):
-            return _decimal(_reading(left) / _reading(right))
+            x, dx = _reading_ratio(left)
+            y, dy = _reading_ratio(right)
+            return _decimal(Fraction(x * dy, dx * y))
         return Decimal(left) / Decimal(right)
     try:
         return left / right
