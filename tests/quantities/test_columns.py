@@ -177,3 +177,49 @@ def test_integer_addition_never_evaluates_a_shared_prefix(values: list[int]) -> 
 
     assert (column + column).magnitudes == tuple(2 * v for v in values)
     assert column.sum().magnitude == sum(values)
+
+
+@pytest.mark.parametrize(
+    "unit, target", [(Meter, Kilo * Meter), (Fahrenheit, Celsius), (Degree, Radian)]
+)
+def test_repeated_floats_among_other_readings(unit: Unit, target: Unit) -> None:
+    values: list[Numeric] = [
+        -0.0,
+        0.0,
+        1.0,
+        1.0,
+        0.1,
+        0.1,
+        1,
+        Decimal("1.00"),
+        0.0,
+        -0.0,
+        inf,
+        nan,
+    ]
+    column = values * unit
+    converted = column.in_unit(target)
+    totals = values * target + column
+
+    assert_readings(converted, target, [(x * unit).in_unit(target) for x in values])
+    assert_readings(totals, target, [x * target + x * unit for x in values])
+
+
+@pytest.mark.parametrize(
+    "tail", [[1, Decimal("1.00")], [0.0, -0.0], [inf, -inf], [1e308, 1e308]]
+)
+def test_repeated_floats_in_running_total(tail: list[Numeric]) -> None:
+    values: list[Numeric] = [1.0, 1.0, 1 / 3, 1 / 3, *tail, 0.1]
+    total = (values * Meter).sum()
+    expected = sum([x * Meter for x in values], 0 * Meter)
+
+    assert repr(total.magnitude) == repr(expected.magnitude)
+
+
+def test_add_repeated_offsets_to_distinct_readings() -> None:
+    values = [0.1, -0.0, 1 / 3, 0.2]
+    offsets = [0.0, -0.0, -0.0, 0.0]
+    totals = values * Meter + offsets * Meter
+    expected = [x * Meter + y * Meter for x, y in zip(values, offsets, strict=True)]
+
+    assert_readings(totals, Meter, expected)
