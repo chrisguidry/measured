@@ -1,4 +1,4 @@
-# Scalar benchmarks
+# Benchmarks
 
 Run from the repository root on a quiet machine. Replace `2` with one logical
 CPU available to you. Use a fresh output directory for each run.
@@ -21,7 +21,7 @@ Leave it off for pyperf's default sampling. To check for drift, run
 `--library measured --library baseline`. Repeat `--case` to focus on specific
 operations, such as `--case add_same --case add_mixed`.
 
-## What the timings include
+## Scalar operations
 
 [The workloads](workloads.py) build inputs and check each result before timing,
 so caches are warm. Each iteration includes a Python function call. The cases
@@ -49,6 +49,46 @@ pair and adds the two numbers or lengths in meters.
 - `add_tenths` draws integer multiples of 0.1 from −99.9 through 99.8.
 - `add_repeating` divides integers from 1 through 999 by 3 for the first
   value and by 7 for the second.
+
+## Lists of quantities
+
+Use `--lists` to compare lists of floats with lists of individual `Quantity`
+objects. The default run still measures scalar operations.
+
+```bash
+for version in 3.15.1 3.11.13; do
+    uv run --isolated --locked --project benchmarks --python "$version" \
+        python benchmarks/run.py --lists --library native --library measured \
+        --affinity 2 --output ".benchmarks/lists-$version"
+done
+```
+
+Add `--library baseline --baseline <commit>` to include a saved revision.
+Use `--lists --case list_sum_1000` to time just the sum of 1,000 values.
+
+Each call processes 10, 1,000 or 100,000 elements. Each worker uses the
+same seed (729) to draw values from 0.1 through 99.9 in steps of 0.1.
+Before timing, it checks the results against the original integer tenths
+and verifies the units. The timer includes building the output list for
+operations that return one.
+
+| Case | Python floats | Quantities |
+| --- | --- | --- |
+| `construct` | Copy the list of floats | Multiply each float by `Meter` |
+| `convert` | Divide each length by 1,000 | Convert meters to kilometers |
+| `add` | Add corresponding lengths | Add corresponding lengths in meters |
+| `divide` | Divide each distance by its duration | Compute speeds in meters per second |
+| `sum` | Sum the floats | Sum the lengths starting from zero meters |
+
+The native construction case copies references to existing floats.
+The quantity case allocates a new object per element. The sum measures
+Python's built-in `sum` on each list. Floating-point summation can round
+differently from adding quantities one at a time.
+
+For lists, pyperf divides the elapsed time per call by the list length.
+In `summary.csv`, `ns_per_op` is nanoseconds per element and
+`ops_per_second` is elements per second. For example, multiply
+`ns_per_op` for `list_sum_1000` by 1,000 to get nanoseconds per sum.
 
 ## Read the results
 

@@ -1,4 +1,4 @@
-"""Compare scalar operations in separate pyperf processes on one interpreter."""
+"""Compare operations in separate pyperf processes on one interpreter."""
 
 import argparse
 import json
@@ -13,11 +13,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from lists import LIST_CASES
 from report import report
 from workloads import workloads
 
 ROOT = Path(__file__).resolve().parents[1]
-LIBRARIES = ("native", "baseline", "measured", "pint", "unyt", "astropy")
+CORE = ("native", "baseline", "measured")
+LIBRARIES = (*CORE, "pint", "unyt", "astropy")
 
 
 def git(*args: str) -> bytes:
@@ -35,11 +37,17 @@ def revision(ref: str) -> str:
 def select_libraries(
     parser: argparse.ArgumentParser, args: argparse.Namespace
 ) -> list[str]:
+    if args.lists:
+        for library in args.library or ():
+            if library not in CORE:
+                parser.error(f"{library} does not support --lists")
+        return list(dict.fromkeys(args.library or CORE))
+
     libraries = []
     for library in dict.fromkeys(args.library or LIBRARIES):
         # Every case has a native implementation and runs on both measured
         # revisions. Ask each peer which cases it supports before timing any.
-        if args.case and library not in ("native", "baseline", "measured"):
+        if args.case and library not in CORE:
             missing = set(args.case) - workloads(library).keys()
             if missing:
                 if args.library:
@@ -61,24 +69,34 @@ def main() -> None:
         "--baseline", default="origin/main", help="Local Git ref to compare"
     )
     parser.add_argument("--library", action="append", choices=LIBRARIES)
+    parser.add_argument("--lists", action="store_true", help="Time list operations")
+    scalars = workloads("native")
     parser.add_argument(
         "--case",
         action="append",
         default=[],
-        choices=workloads("native"),
-        help="Repeat to select operations",
+        help=(
+            f"Repeat to select operations. Scalar cases include {', '.join(scalars)}. "
+            f"With --lists choose from {', '.join(LIST_CASES)}."
+        ),
     )
     parser.add_argument("--affinity", help="CPU list for pyperf workers")
     parser.add_argument(
         "--quick", action="store_true", help="Use short exploratory runs"
     )
     args = parser.parse_args()
+    cases = LIST_CASES if args.lists else scalars
+    for name in args.case:
+        if name not in cases:
+            parser.error(f"unknown case {name!r}, choose from {', '.join(cases)}")
     libraries = select_libraries(parser, args)
     output: Path = args.output
     if output.exists():
         parser.error(f"{output} already exists. Choose a new directory.")
 
     flags = ["--timeout", "120"]
+    if args.lists:
+        flags.append("--lists")
     if args.affinity:
         flags.extend(["--affinity", args.affinity])
     if args.quick:
