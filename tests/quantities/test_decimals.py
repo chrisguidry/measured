@@ -153,6 +153,14 @@ def test_decimal_scaling_uses_the_reading_of_the_float_factor() -> None:
     assert (length / (1 / 3)).magnitude == Decimal(9)
 
 
+def test_float_scaling_reduces_large_readings_before_decimal_conversion() -> None:
+    length = Decimal("1e4300") * Meter
+
+    with localcontext():
+        assert (length * 0.1).magnitude == Decimal("1e4299")
+        assert (length / 10.0).magnitude == Decimal("1e4299")
+
+
 @pytest.mark.parametrize(
     "distance, divisor", [(0.0, Decimal("-0.1")), (Decimal(0), -0.1)]
 )
@@ -162,6 +170,20 @@ def test_mixed_division_normalizes_exact_zero(
     quotient = (distance * Meter) / divisor
 
     assert str(quotient.magnitude) == "0"
+
+
+def test_dividing_by_a_float_reading_rounded_to_zero() -> None:
+    class Rounded(float):
+        def __str__(self) -> str:
+            return f"{self:.1f}"
+
+    with localcontext() as context:
+        context.traps[DivisionByZero] = False
+        context.clear_flags()
+        with pytest.raises(ZeroDivisionError):
+            _ = (Decimal(3) * Meter) / Rounded(0.01)
+
+        assert not context.flags[DivisionByZero]
 
 
 def test_dividing_by_negative_float_zero_uses_decimal_signals() -> None:

@@ -154,6 +154,12 @@ use the same length with an integer factor of 3. The `multiply_int_decimal`
 and `divide_int_decimal` cases scale an integer length of 12 meters by
 `Decimal("3")`.
 
+`multiply_decimal_float` and `divide_decimal_float` scale `Decimal("3")`
+meters by `0.25`. The `multiply_float_decimal` and `divide_float_decimal`
+cases scale `0.25` meters by `Decimal("3")`. Python cannot multiply or
+divide a `float` and a `Decimal` directly, so the native cases use
+`Decimal("0.25")` prepared before timing. Both types represent 0.25 exactly.
+
 ## Lists of quantities
 
 Use `--lists` to compare lists of floats with lists of individual `Quantity`

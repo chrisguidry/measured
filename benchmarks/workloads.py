@@ -1,7 +1,7 @@
 """Warm scalar operations with one untimed correctness check per operation."""
 
 from collections.abc import Callable, Iterator
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from importlib import import_module
 from itertools import cycle
 from math import isclose
@@ -253,6 +253,19 @@ def _fixed_readings(
     add("divide_decimal_int", lambda: decimal / int_factor, Decimal("4.00"), m)
     add("multiply_int_decimal", lambda: integer * factor, Decimal("36"), m)
     add("divide_int_decimal", lambda: integer / factor, Decimal("4"), m)
+    quarter = Decimal("0.25") if library == "native" else 0.25
+    three_meters = quantity(factor, m)
+    quarter_meter = quantity(quarter, m)
+    # Checking 1/12 sets Inexact and Rounded even when timing an unrelated case.
+    with localcontext():
+        add(
+            "multiply_decimal_float", lambda: three_meters * quarter, Decimal("0.75"), m
+        )
+        add("divide_decimal_float", lambda: three_meters / quarter, Decimal("12"), m)
+        add(
+            "multiply_float_decimal", lambda: quarter_meter * factor, Decimal("0.75"), m
+        )
+        add("divide_float_decimal", lambda: quarter_meter / factor, Decimal(1) / 12, m)
     add("multiply", lambda: length * equivalent, 1523.99025, m * km)
     add("multiply_unit", lambda: length * s, 1234.5, m * s)
     add("divide_unit", lambda: length / s, 1234.5, m / s)
