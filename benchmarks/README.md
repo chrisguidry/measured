@@ -1,5 +1,65 @@
 # Benchmarks
 
+## Run the CI checks
+
+Run these from a checkout with full Git history. The two checks use the
+locked project environment. Choose a new results directory for each run.
+
+```bash
+for version in 3.15.1 3.11.13; do
+    results=".benchmarks/check-$version"
+    for check in throughput memory; do
+        uv run --isolated --locked --no-dev --python "$version" \
+            python -m "benchmarks.$check" --output "$results/$check.json" || exit 1
+    done
+done
+```
+
+CI runs both checks on each interpreter. The job summary shows the
+measurements. Expand the raw samples step in the log for the JSON, including
+the thresholds used for that run.
+
+### Throughput
+
+[The runner](throughput.py) loads the working tree and `9ad95a4` in separate
+processes on the same machine. Pinning the reference keeps a series of
+small changes from silently lowering the bar. That revision predates
+columns, so each column competes with a list of individual quantities.
+The sum cases build fresh inputs on every call to include the first sum.
+
+The workers warm the inputs and alternate which revision goes first.
+On Linux they share one logical CPU. Each case gets 12 pairs of samples.
+The score is the median of reference time divided by working tree time
+within each pair. **Higher is faster.** A score of 2 means twice the
+throughput. The pyperf CSV described below reports time ratios in the
+opposite direction.
+
+[The floors](floors.py) use 78% of each case's original throughput ratio
+on 3.15 and 68% on 3.11. For example, a case that originally ran at 2×
+the pinned revision on 3.15 must sustain 1.56×. These initial margins
+allow for differences between machines. Each case below its floor runs
+again in fresh workers. A second miss fails the job, even if other cases
+improved. Inspect both rounds and
+repeat on a quiet machine before changing a floor. When recalibrating,
+collect multiple runs on the same source and review the per-case medians
+against the pinned revision.
+
+### Memory
+
+[The allocation check](memory.py) compares each representation with its
+own byte limits. It builds lists of quantities and columns from 25,000
+varied floats per input. Addition uses two inputs. The check warms unit
+conversions on separate data, then uses `tracemalloc` to count live
+Python allocations, including the floats. Process RSS can differ.
+
+The input limit counts the live inputs after construction. The extra
+peak measures temporary allocations and results above that starting
+point. The check releases each result and keeps the inputs alive across
+three calls. After garbage collection it allows at most 8 KiB above the
+starting point, so a cache that grows with the number of readings fails.
+
+## Time individual workloads with pyperf
+
 Run from the repository root on a quiet machine. Replace `2` with one logical
 CPU available to you. Use a fresh output directory for each run.
 
@@ -50,6 +110,13 @@ pair and adds the two numbers or lengths in meters.
 - `add_repeating` divides integers from 1 through 999 by 3 for the first
   value and by 7 for the second.
 
+For comparisons across units, try `equal_length`, `equal_reverse`,
+`order_cross` and `order_temperature`. Compare `convert_tenths` and
+`convert_varied` with `scalar_fresh_convert` to include construction in
+the last case. The `multiply_float_int` and `divide_int_float` cases
+exercise different operand types. Run `python benchmarks/run.py --help`
+for the full catalog.
+
 ## Lists of quantities
 
 Use `--lists` to compare lists of floats with lists of individual `Quantity`
@@ -68,6 +135,23 @@ done
 
 Add `--library baseline --baseline <commit>` to include a saved revision.
 Use `--lists --case list_sum_1000` to time just the sum of 1,000 values.
+That sum can already be cached on a column. Use
+`list_sum_tenths_fresh_1000`, `list_sum_recurring_fresh_1000` or
+`list_sum_short_fresh_1000` to time construction and summation of tenths,
+sevenths or thousandths. For pairwise addition, compare
+`list_add_recurring_1000` with `list_add_intermittent_1000`,
+`list_add_cancel_1000` and `list_self_add_1000`.
+
+To compare columns across two revisions that both support them, add
+`--baseline-column`. For example, run this with uncommitted changes to
+compare them with the last commit.
+
+```bash
+uv run --isolated --locked --project benchmarks --python 3.15.1 \
+    python benchmarks/run.py --lists --library baseline --library column \
+    --baseline HEAD --baseline-column --case list_add_recurring_1000 \
+    --output .benchmarks/recurring
+```
 
 Each call processes 10, 1,000 or 100,000 elements. Each worker uses the
 same seed (729). By default it draws values from 0.1 through 99.9 in steps of 0.1.
@@ -81,8 +165,8 @@ reuse exact float readings within an operation. Expect smaller gains for
 conversion, addition and summation when every reading is different.
 
 To compare with readings that rarely repeat, use
-`--lists --case list_add_1000 --case list_add_varied_1000`. All operations
-and sizes support `_varied` before the size. These cases draw readings
+`--lists --case list_add_1000 --case list_add_varied_1000`. The five default
+operations support `_varied` before any size. These cases draw readings
 uniformly from −100 to 100 and durations from 0.1 to 100 seconds.
 The checks use `math.fsum` for addition and summation. When readings
 cancel, a small rounding error can be large relative to the result, so

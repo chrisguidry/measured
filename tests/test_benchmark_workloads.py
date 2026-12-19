@@ -4,7 +4,7 @@ import pytest
 
 from benchmarks.workloads import workloads
 from measured import Quantity
-from measured.si import Meter
+from measured.si import Kilo, Meter
 
 
 def test_native_and_measured_validate_the_same_operations() -> None:
@@ -36,3 +36,63 @@ def test_addition_cycles_through_the_same_pairs(
     assert sums[-2:] == pytest.approx([last, first])
     assert [length.magnitude for length in lengths] == pytest.approx(sums, rel=1e-12)
     assert all(length.unit == Meter for length in lengths)
+
+
+@pytest.mark.parametrize(
+    "case, expected",
+    [
+        ("equal_length", True),
+        ("equal_reverse", True),
+        ("equal_int_length", True),
+        ("equal_float_int", False),
+        ("order_temperature", True),
+        ("order_mixed", False),
+        ("scalar_fresh_compare", True),
+    ],
+)
+def test_comparisons_agree_with_native(case: str, expected: bool) -> None:
+    assert workloads("native")[case]() is expected
+    assert workloads("measured")[case]() is expected
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "convert_varied",
+        "convert_tenths",
+        "add_cross",
+        "scalar_fresh_varied",
+        "scalar_fresh_tenths",
+        "scalar_fresh_convert",
+    ],
+)
+def test_cycling_inputs_start_together(case: str) -> None:
+    native = workloads("native")[case]
+    measured = workloads("measured")[case]
+    numbers = [native() for _ in range(1025)]
+    readings = [cast(Quantity, measured()).magnitude for _ in range(1025)]
+
+    assert numbers[0] != numbers[1]
+    assert numbers[0] == numbers[-1]
+    assert readings == pytest.approx(numbers, rel=1e-12, abs=1e-12)
+
+
+@pytest.mark.parametrize("case", ["multiply_int_float", "divide_int_float"])
+def test_mixed_operations_keep_the_prefix(case: str) -> None:
+    result = workloads("measured")[case]()
+    km = Kilo * Meter
+    units = {"multiply_int_float": Meter * km, "divide_int_float": Meter / km}
+
+    assert isinstance(result, Quantity)
+    assert result.unit == units[case]
+    assert result.magnitude == pytest.approx(workloads("native")[case]())
+
+
+def test_cross_unit_order_uses_an_independent_cycle() -> None:
+    cases = workloads("measured")
+    native = workloads("native")["order_cross"]
+    cases["add_cross"]()
+
+    comparisons = [cases["order_cross"]() for _ in range(1024)]
+    assert set(comparisons) == {True, False}
+    assert comparisons == [native() for _ in range(1024)]
