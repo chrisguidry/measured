@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from functools import lru_cache, reduce
+from itertools import starmap
 from math import isfinite
+from operator import truediv
 from typing import TypeGuard, overload
 
 from measured import NUMERIC_CLASSES, Numeric, Quantity, Unit
@@ -70,12 +73,13 @@ class Quantities(Sequence[Quantity]):
         if self.unit is other:
             return self
         path = _plan_conversion(self.unit, other)
-        if (
-            len(path) == 1
-            and isinstance(path[0], _Affine)
-            and _repeated(self.magnitudes)
-        ):
+        if len(path) == 1 and isinstance(path[0], _Affine):
             scale = path[0]
+            if not scale.decimal and _floats(self.magnitudes):
+                ratios = _ratios(self.magnitudes, scale)
+                return Quantities(starmap(scale.round_ratio, ratios), other)
+            if not _repeated(self.magnitudes):
+                return Quantities(map(scale.convert, self.magnitudes), other)
             if scale.decimal:
                 reduced = lru_cache(_CACHE_SIZE)(scale.apply)
                 return Quantities(
@@ -103,6 +107,13 @@ class Quantities(Sequence[Quantity]):
         if not isinstance(other, Quantities):
             return NotImplemented
         self._check_length(other)
+        left, right = self.magnitudes, other.magnitudes
+        if _floats(left) and _floats(right):
+            path = _plan_conversion(other.unit, self.unit)
+            if len(path) == 1 and isinstance(path[0], _Affine) and not path[0].decimal:
+                scale = path[0]
+                totals = map(scale.combine_ratios, _ratios(left), _ratios(right, scale))
+                return Quantities(totals, self.unit)
         add = _adder(self.unit, other, self.magnitudes)
         return Quantities(map(add, self.magnitudes, other.magnitudes), self.unit)
 
@@ -110,14 +121,43 @@ class Quantities(Sequence[Quantity]):
         if not isinstance(other, Quantities):
             return NotImplemented
         self._check_length(other)
-        return Quantities(
-            map(_div, self.magnitudes, other.magnitudes), self.unit / other.unit
-        )
+        left, right = self.magnitudes, other.magnitudes
+        divide = truediv if _floats(left) and _floats(right) else _div
+        return Quantities(map(divide, left, right), self.unit / other.unit)
 
     def sum(self) -> Quantity:
         """Add the readings from left to right, starting with zero in this unit."""
-        total = reduce(_adder(self.unit, self), self.magnitudes, 0)
-        return Quantity(total, self.unit)
+        values = self.magnitudes
+        if _floats(values) and _plan_conversion(self.unit, self.unit) == [_IDENTITY]:
+            total = 0.0
+            for i, ratio in enumerate(_ratios(values)):
+                step = _IDENTITY.combine_ratios(_float_ratio(total), ratio)
+                if isinstance(step, Decimal):
+                    # Overflow changes the type of every subsequent addition.
+                    rest = reduce(_adder(self.unit, self), values[i + 1 :], step)
+                    return Quantity(rest, self.unit)
+                total = step
+            return Quantity(total, self.unit)
+        return Quantity(reduce(_adder(self.unit, self), values, 0), self.unit)
+
+
+_IDENTITY = _Affine()
+
+
+def _floats(values: tuple[Numeric, ...]) -> TypeGuard[tuple[float, ...]]:
+    for value in values:
+        if type(value) is not float or not isfinite(value):
+            return False
+    return bool(values)
+
+
+def _ratios(
+    values: tuple[float, ...], scale: _Affine = _IDENTITY
+) -> Iterable[tuple[int, int]]:
+    read = _float_ratio if scale == _IDENTITY else scale.apply_float
+    if _repeated(values):
+        read = lru_cache(_CACHE_SIZE)(read)
+    return map(read, values)
 
 
 # Bound each operation's cache in case only the sample repeats.

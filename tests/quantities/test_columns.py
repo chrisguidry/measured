@@ -1,5 +1,5 @@
 from collections.abc import Callable, Sequence
-from decimal import Decimal, localcontext
+from decimal import Decimal, Inexact, localcontext
 from math import inf, nan
 from operator import add, truediv
 from typing import Any, assert_type
@@ -92,6 +92,7 @@ def test_convert(values: list[Numeric], source: Unit, target: Unit) -> None:
     [(Meter, Meter), (Meter, Milli * Meter), (Celsius, Fahrenheit), (Radian, Degree)],
 )
 @given(pairs=lists(tuples(readings, readings)))
+@example(pairs=[(0.1, 0.2)])
 @example(pairs=[(2**55, 1 - 1000 * 2**55)])
 def test_add(pairs: list[tuple[Numeric, Numeric]], left: Unit, right: Unit) -> None:
     a = [x for x, _ in pairs] * left
@@ -250,3 +251,20 @@ def test_overflowing_conversion_reduces_the_ratio_before_decimal() -> None:
 
     assert (0.1 * source).in_unit(Meter).magnitude == Decimal("1e4299")
     assert ([0.1, 0.1] * source).in_unit(Meter).magnitudes == (Decimal("1e4299"),) * 2
+
+
+def test_float_sum_continues_in_decimal_after_overflow() -> None:
+    column = [1e308, 9e307, -1e308] * Meter
+
+    with localcontext(prec=4) as context:
+        context.clear_flags()
+        total = column.sum()
+
+        assert total.magnitude == Decimal("9e307")
+        assert context.flags[Inexact]
+
+
+def test_float_sum_preserves_intermediate_rounding() -> None:
+    column = [1e20, 1.0, -1e20] * Meter
+
+    assert column.sum().magnitude == 0.0
