@@ -129,10 +129,10 @@ def _reading(value: Numeric) -> Fraction:
 # Only the number of places in a built-in float's fixed-point spelling
 # is cached. No readings or user-defined spellings enter this cache.
 @cache
-def _decimal_bounds(places: int) -> tuple[int, int, int]:
+def _decimal_bounds(places: int) -> tuple[int, int, float, float]:
     # Round the cube root up for the search and check the exact bound below.
     limit = 10 ** ((places + 2) // 3)
-    return 10**places, limit, 2 * limit * limit
+    return 10**places, limit, 0.5 / limit, 0.5 * limit
 
 
 def _float_ratio(value: float) -> tuple[int, int]:
@@ -148,24 +148,29 @@ def _float_ratio(value: float) -> tuple[int, int]:
     if type(value) is float and isfinite(value) and "e" not in text:
         whole, _, tail = text.partition(".")
         places = len(tail)
-        numerator = int(whole + tail)
         # For d = 10**places, d² × ulp(value) < 10**(len(whole) + 2*places) / 2**52.
         # Below one, d < sqrt(steps), so d × limit < steps without computing either.
         if len(whole) + 2 * places <= float_info.dig:
-            return numerator, 10**places
+            return int(whole + tail), 10**places
 
-        power, limit, threshold = _decimal_bounds(places)
-        decimal = numerator, power
+        # Fixed-point readings are at least 1e-4 in magnitude, so the
+        # step is at least 2**-66. An exact binary denominator satisfying
+        # 2d² ≤ 1/step is a power of two no larger than 2**32. Check those
+        # readings even when their denominators exceed the cube bound.
+        if float(value * 2.0**32).is_integer():
+            numerator, denominator = value.as_integer_ratio()
+            # For reduced n/d, 1/step = d × 2**(mant_dig - n.bit_length()).
+            if numerator.bit_length() + denominator.bit_length() <= float_info.mant_dig:
+                return numerator, denominator
+
+        power, limit, cutoff, half_limit = _decimal_bounds(places)
+        decimal = int(whole + tail), power
+        if not _may_round(abs(value), 1.0, cutoff, half_limit * ulp(value)):
+            return decimal
         numerator, denominator = value.as_integer_ratio()
-        # For reduced n/d, d is a power of two and steps = 1/ulp(value)
-        # is d × 2**(mant_dig - n.bit_length()). Thus 2d² ≤ steps iff
-        # the bit lengths fit. The shortest decimal can omit binary digits.
-        if numerator.bit_length() + denominator.bit_length() <= float_info.mant_dig:
-            return numerator, denominator
-
-        # The cube-root bound already implies 2 × limit² ≤ steps when
-        # it fits the smaller denominator, so we rarely need the square root.
-        if denominator < threshold:
+        # The denominator divides 1/step, so it can certify the bound
+        # 2 × limit² ≤ 1/step without calculating the square root.
+        if denominator < 2 * limit * limit:
             limit = min(limit, isqrt(ulp(value).as_integer_ratio()[1] // 2))
     else:
         reading = Decimal(text)
@@ -182,28 +187,34 @@ def _float_ratio(value: float) -> tuple[int, int]:
             return numerator, denominator
         limit = min(limit, 10 ** ((places + 2) // 3))
 
+        # Use the integer ratio to avoid invoking subclass arithmetic.
+        # Scaling the remainders by d gives d × limit × step/2 ≤ limit/2.
+        cutoff = denominator // (2 * limit)
+        if not _may_round(numerator, denominator, cutoff, limit // 2):
+            return decimal
+
     # Fractions with denominators at most d differ by at least 1/d².
     # Require another factor of d in decimal precision to distinguish
     # recurring fractions from coincidental matches to long decimals.
-    if not _may_round(numerator, denominator, limit):
-        return decimal
     p, q = _last_convergent(numerator, denominator, limit)
     if p / q == value and q**3 <= 10**places:
         return p, q
     return decimal
 
 
-def _may_round(n: int, d: int, limit: int) -> bool:
-    # Euclid's remainders are the errors |nq - dp| of successive convergents,
-    # even for negative n since Python uses floor division. If p/q rounds
-    # to n/d, its error r ≤ dq/(2 steps) ≤ d/(4 limit) and r ≤ limit/2
-    # since d ≤ steps. For the previous convergent, q r′ + q′ r = d, so
-    # r′ ≥ d/q - r > d/(2 limit). The first remainder at or below that
-    # cutoff must therefore be r if a match exists.
-    cutoff = d // (2 * limit)
-    while d > cutoff:
-        n, d = d, n % d
-    return d <= limit // 2
+def _may_round(
+    previous: float, current: float, cutoff: float, tolerance: float
+) -> bool:
+    # Positive float remainders are exact. Both operands are multiples
+    # of the smaller operand's spacing, and the remainder is smaller still.
+    # In units of the initial denominator, a matching convergent p/q
+    # with q ≤ Q has remainder r = |qx - p| ≤ q × step/2 ≤ 1/(4q).
+    # The preceding remainder r′ satisfies
+    # q r′ + q′ r = 1, so r′ ≥ 3/(4q), safely above the cutoff 1/(2Q).
+    # By the time we stop, the remainder must be ≤ r ≤ Q × step/2.
+    while current > cutoff:
+        previous, current = current, previous % current
+    return current <= tolerance
 
 
 def _last_convergent(n: int, d: int, limit: int) -> tuple[int, int]:

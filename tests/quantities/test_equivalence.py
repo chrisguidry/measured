@@ -1,5 +1,5 @@
 from decimal import Decimal, localcontext
-from math import inf, nextafter
+from math import inf, isclose, nextafter, pi
 
 import pytest
 from hypothesis import example, given
@@ -172,6 +172,18 @@ def test_decimal_reading_keeps_all_its_digits(reading: str) -> None:
     assert float(reading) * Meter == Decimal(reading) * Meter
 
 
+def test_approximate_equality_does_not_turn_pi_into_a_recurring_fraction() -> None:
+    class Approximate(float):
+        def __eq__(self, other: object) -> bool:
+            return isinstance(other, float) and isclose(self, other)
+
+    reading = Approximate(pi)
+    length = Decimal(1) * Meter
+
+    assert reading == 312_689 / 99_532
+    assert (length * reading).magnitude == Decimal(str(pi))
+
+
 # In this range a recurring fraction differs from any eight-place decimal
 # by at least 1e-11, more than a float step. Nine places suffice for 1000³.
 @given(numerator=integers(-1000, 1000), denominator=integers(1, 1000))
@@ -199,20 +211,21 @@ def test_scaling_recovers_whole_meters_with_large_denominators(
 
 
 @pytest.mark.parametrize(
-    "denominator, meters",
+    "numerator, denominator, meters",
     [
-        # Both factors have 23 decimal places. Only the smaller denominator
-        # has a cube below 10**23.
-        (46_415_888, Decimal(5)),
-        (46_415_889, Decimal("1.0772173296088329e-7") * 46_415_889),
+        # Each pair straddles the cube root of the decimal denominator.
+        (-4855, 215_443, Decimal(-4855)),
+        (-4855, 215_444, Decimal("-0.0225348582462264") * 215_444),
+        (5, 46_415_888, Decimal(5)),
+        (5, 46_415_889, Decimal("1.0772173296088329e-7") * 46_415_889),
     ],
 )
 def test_fractional_meters_at_the_precision_limit(
-    denominator: int, meters: Decimal
+    numerator: int, denominator: int, meters: Decimal
 ) -> None:
     length = Decimal(denominator) * Meter
 
-    assert (length * (5 / denominator)).magnitude == meters
+    assert (length * (numerator / denominator)).magnitude == meters
 
 
 def test_fractional_hours_convert_to_the_seconds_they_equal() -> None:
@@ -258,3 +271,11 @@ def test_binary_reading_in_scientific_notation_keeps_every_bit() -> None:
     value = 2**-27
 
     assert value * Meter == Decimal.from_float(value) * Meter
+
+
+def test_binary_readings_near_the_smallest_fixed_point_values() -> None:
+    exact = 2**-13 + 2**-32
+    rounded = 2**-13 + 2**-33
+
+    assert exact * Meter == Decimal.from_float(exact) * Meter
+    assert rounded * Meter == Decimal(str(rounded)) * Meter
