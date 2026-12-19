@@ -8,7 +8,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis.strategies import decimals, integers, lists, one_of, tuples
 
-from measured import Numeric, Prefix, Quantities, Quantity, Unit
+from measured import Length, Numeric, Prefix, Quantities, Quantity, Unit, conversions
 from measured.conversions import ConversionNotFound
 from measured.si import Celsius, Degree, Kilo, Meter, Milli, Radian, Second
 from measured.us import Fahrenheit
@@ -223,3 +223,30 @@ def test_add_repeated_offsets_to_distinct_readings() -> None:
     expected = [x * Meter + y * Meter for x, y in zip(values, offsets, strict=True)]
 
     assert_readings(totals, Meter, expected)
+
+
+def test_repeated_temperatures_cancel_before_rounding() -> None:
+    totals = [-0.1, -0.1] * Celsius + [32.2, 32.2] * Fahrenheit
+
+    assert totals.magnitudes == (1 / 90, 1 / 90)
+
+
+def test_repeated_readings_on_a_decimal_scale() -> None:
+    scale = Length.unit("decimal offset", "decimal-offset")
+    conversions.translate(scale, Decimal("1.25") * Meter)
+    readings = [0.1, 0.1, 0] * scale
+
+    with localcontext(prec=2):
+        converted = readings.in_unit(Meter)
+        totals = [-1.3, -1.3, -1.3] * Meter + readings
+
+    assert converted.magnitudes == (Decimal("1.4"), Decimal("1.4"), Decimal("1.2"))
+    assert totals.magnitudes == (Decimal("0.05"), Decimal("0.05"), Decimal("-0.05"))
+
+
+def test_overflowing_conversion_reduces_the_ratio_before_decimal() -> None:
+    # On PyPy the unreduced numerator exceeds the 4300-digit string limit.
+    source = Prefix(10, 4300) * Meter
+
+    assert (0.1 * source).in_unit(Meter).magnitude == Decimal("1e4299")
+    assert ([0.1, 0.1] * source).in_unit(Meter).magnitudes == (Decimal("1e4299"),) * 2

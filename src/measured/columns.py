@@ -6,10 +6,10 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache, reduce
 from math import isfinite
-from typing import overload
+from typing import TypeGuard, overload
 
 from measured import NUMERIC_CLASSES, Numeric, Quantity, Unit
-from measured.arithmetic import _add, _Affine, _div, _reading
+from measured.arithmetic import _add, _Affine, _decimal, _div, _float_ratio
 from measured.conversions import (
     _combine_magnitudes,
     _convert_magnitude,
@@ -76,9 +76,18 @@ class Quantities(Sequence[Quantity]):
             and _repeated(self.magnitudes)
         ):
             scale = path[0]
-            apply = lru_cache(_CACHE_SIZE)(scale.apply)
+            if scale.decimal:
+                reduced = lru_cache(_CACHE_SIZE)(scale.apply)
+                return Quantities(
+                    (
+                        _decimal(reduced(x)) if _cacheable(x) else scale.convert(x)
+                        for x in self.magnitudes
+                    ),
+                    other,
+                )
+            apply = lru_cache(_CACHE_SIZE)(scale.apply_float)
             converted = (
-                scale.rounded(apply(x), x) if _cacheable(x) else scale.convert(x)
+                scale.round_ratio(*apply(x)) if _cacheable(x) else scale.convert(x)
                 for x in self.magnitudes
             )
             return Quantities(converted, other)
@@ -112,12 +121,12 @@ class Quantities(Sequence[Quantity]):
 
 
 # Bound each operation's cache in case only the sample repeats.
-# Cache exact fractions so every result still rounds in the active
+# Cache exact ratios so every result still rounds in the active
 # Decimal context and sets its flags.
 _CACHE_SIZE = 2048
 
 
-def _cacheable(value: Numeric) -> bool:
+def _cacheable(value: Numeric) -> TypeGuard[float]:
     return type(value) is float and isfinite(value)
 
 
@@ -153,12 +162,16 @@ def _adder(
 
     if repeated and path and len(path) == 1 and isinstance(path[0], _Affine):
         scale = path[0]
-        read = lru_cache(_CACHE_SIZE)(_reading) if _repeated(left_values) else _reading
-        apply = lru_cache(_CACHE_SIZE)(scale.apply)
+        read = (
+            lru_cache(_CACHE_SIZE)(_float_ratio)
+            if _repeated(left_values)
+            else _float_ratio
+        )
+        apply = lru_cache(_CACHE_SIZE)(scale.apply_float)
 
         def add_repeated(a: Numeric, b: Numeric) -> Numeric:
             if _cacheable(a) and _cacheable(b):
-                return scale.rounded(read(a) + apply(b), a, b)
+                return scale.combine_ratios(read(a), apply(b))
             return add(a, b)
 
         return add_repeated
