@@ -92,6 +92,17 @@ def test_decimal_scaling_uses_the_reading_of_the_float_factor() -> None:
     assert (length / (1 / 3)).magnitude == Decimal(9)
 
 
+@pytest.mark.parametrize(
+    "distance, divisor", [(0.0, Decimal("-0.1")), (Decimal(0), -0.1)]
+)
+def test_mixed_division_normalizes_exact_zero(
+    distance: float | Decimal, divisor: float | Decimal
+) -> None:
+    quotient = (distance * Meter) / divisor
+
+    assert str(quotient.magnitude) == "0"
+
+
 def test_dividing_by_negative_float_zero_uses_decimal_signals() -> None:
     with localcontext() as context:
         context.traps[DivisionByZero] = False
