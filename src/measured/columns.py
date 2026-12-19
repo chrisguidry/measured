@@ -20,13 +20,25 @@ from measured.conversions import (
 )
 
 
+# The frozen dataclass serializes its fields. Keep derived state in a
+# base slot so it also stays out of equality, hashing and repr.
+class _ColumnCache:
+    __slots__ = ("_readings",)
+    _readings: _FloatReadings | None
+
+
 @dataclass(frozen=True, slots=True)
-class Quantities(Sequence[Quantity]):
+class Quantities(_ColumnCache, Sequence[Quantity]):
     """An immutable sequence of quantities with one unit.
 
     Multiply a list, tuple or range by a unit, or pass the magnitudes and
     unit to the constructor. Indexing gives one quantity. Slicing keeps
     the unit even when the slice is empty.
+
+    For finite float columns, the first conversion or addition streams
+    the readings. Reusing a column for exact conversions or additions
+    retains one ratio per reading until the column is released. Summation
+    alone retains only the float total.
 
     Examples:
 
@@ -68,6 +80,19 @@ class Quantities(Sequence[Quantity]):
             return Quantities(self.magnitudes[index], self.unit)
         return Quantity(self.magnitudes[index], self.unit)
 
+    def _floats(self) -> _FloatReadings | None:
+        values = self.magnitudes
+        try:
+            readings = self._readings
+        except AttributeError:
+            pass
+        else:
+            if readings is None or readings.values is values:
+                return readings
+        readings = _FloatReadings(values) if _all_floats(values) else None
+        object.__setattr__(self, "_readings", readings)
+        return readings
+
     def in_unit(self, other: Unit) -> Quantities:
         """Convert every reading to the requested unit."""
         if self.unit is other:
@@ -75,8 +100,8 @@ class Quantities(Sequence[Quantity]):
         path = _plan_conversion(self.unit, other)
         if len(path) == 1 and isinstance(path[0], _Affine):
             scale = path[0]
-            if not scale.decimal and _floats(self.magnitudes):
-                ratios = _ratios(self.magnitudes, scale)
+            if not scale.decimal and (readings := self._floats()):
+                ratios = readings.transformed(scale)
                 return Quantities(starmap(scale.round_ratio, ratios), other)
             if not _repeated(self.magnitudes):
                 return Quantities(map(scale.convert, self.magnitudes), other)
@@ -107,12 +132,18 @@ class Quantities(Sequence[Quantity]):
         if not isinstance(other, Quantities):
             return NotImplemented
         self._check_length(other)
-        left, right = self.magnitudes, other.magnitudes
-        if _floats(left) and _floats(right):
+        if (left := self._floats()) and (right := other._floats()):
             path = _plan_conversion(other.unit, self.unit)
             if len(path) == 1 and isinstance(path[0], _Affine) and not path[0].decimal:
                 scale = path[0]
-                totals = map(scale.combine_ratios, _ratios(left), _ratios(right, scale))
+                if left is right:
+                    return Quantities(
+                        (scale.combine_ratios(r, r) for r in left.transformed()),
+                        self.unit,
+                    )
+                totals = map(
+                    scale.combine_ratios, left.transformed(), right.transformed(scale)
+                )
                 return Quantities(totals, self.unit)
         add = _adder(self.unit, other, self.magnitudes)
         return Quantities(map(add, self.magnitudes, other.magnitudes), self.unit)
@@ -122,21 +153,25 @@ class Quantities(Sequence[Quantity]):
             return NotImplemented
         self._check_length(other)
         left, right = self.magnitudes, other.magnitudes
-        divide = truediv if _floats(left) and _floats(right) else _div
+        divide = truediv if _all_floats(left) and _all_floats(right) else _div
         return Quantities(map(divide, left, right), self.unit / other.unit)
 
     def sum(self) -> Quantity:
         """Add the readings from left to right, starting with zero in this unit."""
         values = self.magnitudes
-        if _floats(values) and _plan_conversion(self.unit, self.unit) == [_IDENTITY]:
+        floats = self._floats()
+        if floats and _plan_conversion(self.unit, self.unit) == [_IDENTITY]:
+            if floats.total is not None:
+                return Quantity(floats.total, self.unit)
             total = 0.0
-            for i, ratio in enumerate(_ratios(values)):
+            for i, ratio in enumerate(floats.ratios or _ratios(floats.values)):
                 step = _IDENTITY.combine_ratios(_float_ratio(total), ratio)
                 if isinstance(step, Decimal):
                     # Overflow changes the type of every subsequent addition.
                     rest = reduce(_adder(self.unit, self), values[i + 1 :], step)
                     return Quantity(rest, self.unit)
                 total = step
+            floats.total = total
             return Quantity(total, self.unit)
         return Quantity(reduce(_adder(self.unit, self), values, 0), self.unit)
 
@@ -144,7 +179,27 @@ class Quantities(Sequence[Quantity]):
 _IDENTITY = _Affine()
 
 
-def _floats(values: tuple[Numeric, ...]) -> TypeGuard[tuple[float, ...]]:
+@dataclass(slots=True)
+class _FloatReadings:
+    values: tuple[float, ...]
+    used: bool = False
+    ratios: tuple[tuple[int, int], ...] = ()
+    total: float | None = None
+
+    def transformed(self, scale: _Affine = _IDENTITY) -> Iterable[tuple[int, int]]:
+        if not self.used:
+            self.used = True
+            return _ratios(self.values, scale)
+        if not self.ratios:
+            # A conversion can be redefined. Only the source readings
+            # are independent of the current conversion plan.
+            self.ratios = tuple(_ratios(self.values))
+        if scale == _IDENTITY:
+            return self.ratios
+        return map(scale.apply_ratio, self.ratios)
+
+
+def _all_floats(values: tuple[Numeric, ...]) -> TypeGuard[tuple[float, ...]]:
     for value in values:
         if type(value) is not float or not isfinite(value):
             return False
@@ -154,10 +209,11 @@ def _floats(values: tuple[Numeric, ...]) -> TypeGuard[tuple[float, ...]]:
 def _ratios(
     values: tuple[float, ...], scale: _Affine = _IDENTITY
 ) -> Iterable[tuple[int, int]]:
-    read = _float_ratio if scale == _IDENTITY else scale.apply_float
     if _repeated(values):
-        read = lru_cache(_CACHE_SIZE)(read)
-    return map(read, values)
+        read = _float_ratio if scale == _IDENTITY else scale.apply_float
+        return map(lru_cache(_CACHE_SIZE)(read), values)
+    ratios = map(_float_ratio, values)
+    return ratios if scale == _IDENTITY else map(scale.apply_ratio, ratios)
 
 
 # Bound each operation's cache in case only the sample repeats.

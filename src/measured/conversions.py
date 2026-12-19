@@ -163,7 +163,7 @@ def _combine_magnitudes(
         # entire difference even when it is representable in the result.
         if type(a) is float and type(b) is float:
             return transform.combine_ratios(
-                _float_ratio(a), transform.apply_float(b), subtract
+                _float_ratio(a), transform.apply_ratio(_float_ratio(b)), subtract
             )
         x, y = _reading(a), transform.apply(b)
         return transform.rounded(x - y if subtract else x + y, a, b)
@@ -184,7 +184,7 @@ def comparable(left: Quantity, right: Quantity) -> tuple[Numeric, Numeric]:
     transform = _exact(path, left.magnitude, right.magnitude)
     if transform is not None:
         if type(left.magnitude) is float and type(right.magnitude) is float:
-            x, dx = transform.apply_float(left.magnitude)
+            x, dx = transform.apply_ratio(_float_ratio(left.magnitude))
             y, dy = _float_ratio(right.magnitude)
             return x * dy, y * dx
         a = transform.apply(left.magnitude)
