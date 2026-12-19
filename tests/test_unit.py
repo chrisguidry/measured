@@ -179,6 +179,21 @@ def test_symbols_unique() -> None:
         Unit.derive(Meter / Second, name="totally unique", symbol="Ω")
 
 
+@pytest.mark.parametrize(
+    "symbol, message", [("Ω", "already defined"), ("m s", "spaces")]
+)
+def test_rejected_alias_leaves_unit_unchanged(symbol: str, message: str) -> None:
+    names, symbols = Meter.names, Meter.symbols
+
+    with pytest.raises(ValueError, match=message):
+        Meter.alias(name="rejected meter", symbol=symbol)
+
+    assert Meter.names == names
+    assert Meter.symbols == symbols
+    with pytest.raises(KeyError):
+        Unit.named("rejected meter")
+
+
 @given(unit=units_with_symbols())
 @example(unit=Liter)  # liter is interesting in that it includes a prefix
 def test_units_str_to_their_symbols(unit: Unit) -> None:
