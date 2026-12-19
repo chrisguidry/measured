@@ -19,6 +19,7 @@ from measured import (
 from measured.arithmetic import (
     _IDENTITY,
     _add_floats,
+    _addend_count,
     _Affine,
     _conversion_ratio,
     _finite,
@@ -203,7 +204,9 @@ def combine(left: Quantity, right: Quantity, *, subtract: bool) -> Quantity:
                 and isfinite(a)
                 and isfinite(b)
             ):
-                return Quantity(_add_floats(a, -b if subtract else b), left_unit)
+                return Quantity(
+                    _add_floats(a, -b if subtract else b, _addend_count), left_unit
+                )
         elif (type(a) is int and type(b) is int) or (
             type(a) is Decimal and type(b) is Decimal
         ):
