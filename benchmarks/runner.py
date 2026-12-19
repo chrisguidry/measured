@@ -30,7 +30,7 @@ def main() -> None:
     parser.add_argument(
         "--library",
         required=True,
-        choices=["native", "measured", "pint", "unyt", "astropy"],
+        choices=["native", "measured", "column", "pint", "unyt", "astropy"],
     )
     parser.add_argument(
         "--source", type=Path, help="load measured from this src directory"
@@ -44,9 +44,11 @@ def main() -> None:
     )
     args = runner.parse_args()
 
+    if args.library == "column" and not args.lists:
+        parser.error("--library column requires --lists")
     if args.source:
-        if args.library != "measured":
-            parser.error("--source requires --library measured")
+        if args.library not in ("measured", "column"):
+            parser.error("--source requires --library measured or --library column")
         args.source = args.source.resolve()
         expected = args.source / "measured" / "__init__.py"
         if not expected.is_file():
@@ -61,7 +63,7 @@ def main() -> None:
         if args.check:
             print(f"Loaded measured from {actual}")
 
-    if args.lists and args.library not in ("native", "measured"):
+    if args.lists and args.library not in ("native", "measured", "column"):
         parser.error(f"{args.library} does not support --lists")
     scalars = {} if args.lists else workloads(args.library)
     cases = LIST_CASES if args.lists else scalars

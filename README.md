@@ -18,6 +18,24 @@
 >>> assert speed.unit.dimension is Speed
 ```
 
+For a column of readings that share a unit, multiply a list, tuple, or range
+by the unit. A `Quantities` column stores the magnitudes together. Indexing
+returns a single `Quantity`.
+
+```python
+>>> from measured.si import Kilo, Meter, Second
+>>> distances = [1.2, 3.4, 5.6] * Meter
+>>> durations = [2, 4, 8] * Second
+>>> speeds = distances / durations
+>>> assert speeds[0] == 0.6 * Meter / Second
+>>> assert distances.in_unit(Kilo * Meter).magnitudes == (0.0012, 0.0034, 0.0056)
+>>> assert distances.sum() == 10.2 * Meter
+```
+
+Addition and division pair readings by position and require equal lengths.
+Addition converts to the left column's unit. `sum()` adds from left to right,
+starting with zero in the column's unit.
+
 The goal of `measured` is to provide a sound foundation for recording and converting
 physical quantities, while maintaining the integrity of their units and dimensions.
 
@@ -66,7 +84,7 @@ $ uv run prek run --all-files
 $ uv run mkdocs build
 ```
 
-Run the [scalar benchmarks](benchmarks/README.md) to compare your checkout with
-`origin/main`, Python numbers, Pint, unyt, and Astropy.
+Run the [benchmarks](benchmarks/README.md) to compare scalar operations
+or measure throughput for lists and columns.
 
 [![Issues](https://img.shields.io/github/issues/chrisguidry/measured)](https://github.com/chrisguidry/measured/issues) [![Pull Requests](https://img.shields.io/github/issues-pr/chrisguidry/measured)](https://github.com/chrisguidry/measured/pulls)

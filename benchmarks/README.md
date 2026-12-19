@@ -53,12 +53,15 @@ pair and adds the two numbers or lengths in meters.
 ## Lists of quantities
 
 Use `--lists` to compare lists of floats with lists of individual `Quantity`
-objects. The default run still measures scalar operations.
+objects. Add `--library column` to include a `Quantities` column that stores
+one unit for all the values. Both `measured` and `column` use your working
+tree in separate processes. Without `--lists`, the runner times scalars.
 
 ```bash
 for version in 3.15.1 3.11.13; do
     uv run --isolated --locked --project benchmarks --python "$version" \
-        python benchmarks/run.py --lists --library native --library measured \
+        python benchmarks/run.py --lists \
+        --library native --library measured --library column \
         --affinity 2 --output ".benchmarks/lists-$version"
 done
 ```
@@ -69,20 +72,20 @@ Use `--lists --case list_sum_1000` to time just the sum of 1,000 values.
 Each call processes 10, 1,000 or 100,000 elements. Each worker uses the
 same seed (729) to draw values from 0.1 through 99.9 in steps of 0.1.
 Before timing, it checks the results against the original integer tenths
-and verifies the units. The timer includes building the output list for
-operations that return one.
+and verifies the units. The timer includes building the output list or
+column. Only the checks iterate over the column as individual quantities.
 
-| Case | Python floats | Quantities |
-| --- | --- | --- |
-| `construct` | Copy the list of floats | Multiply each float by `Meter` |
-| `convert` | Divide each length by 1,000 | Convert meters to kilometers |
-| `add` | Add corresponding lengths | Add corresponding lengths in meters |
-| `divide` | Divide each distance by its duration | Compute speeds in meters per second |
-| `sum` | Sum the floats | Sum the lengths starting from zero meters |
+| Case | Python floats | List of quantities | Column |
+| --- | --- | --- | --- |
+| `construct` | Copy the list of floats | `[v * Meter for v in values]` | `values * Meter` |
+| `convert` | Divide each length by 1,000 | Convert meters to kilometers | `distances.in_unit(km)` |
+| `add` | Add corresponding lengths | Add corresponding lengths in meters | `distances + extra` |
+| `divide` | Divide each distance by its duration | Compute speeds in meters per second | `distances / durations` |
+| `sum` | Sum the floats | Sum the lengths starting from zero meters | `distances.sum()` |
 
 The native construction case copies references to existing floats.
-The quantity case allocates a new object per element. The sum measures
-Python's built-in `sum` on each list. Floating-point summation can round
+The list of quantities allocates a new object per element. Both
+list cases use Python's built-in `sum`. Floating-point summation can round
 differently from adding quantities one at a time.
 
 For lists, pyperf divides the elapsed time per call by the list length.

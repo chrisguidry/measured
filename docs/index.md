@@ -26,6 +26,10 @@
     options:
         show_root_heading: true
 
+::: measured.Quantities
+    options:
+        show_root_heading: true
+
 ::: measured.Logarithm
     options:
         show_root_heading: true

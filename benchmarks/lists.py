@@ -57,6 +57,30 @@ def _measured(
     raise ValueError(operation)
 
 
+def _column(
+    operation: str, values: list[float], others: list[float]
+) -> tuple[Callable[[], Any], "Unit"]:
+    from measured.si import Kilo, Meter, Second
+
+    if operation == "construct":
+        return lambda: values * Meter, Meter
+
+    distances = values * Meter
+    match operation:
+        case "convert":
+            km = Kilo * Meter
+            return lambda: distances.in_unit(km), km
+        case "add":
+            extra = others * Meter
+            return lambda: distances + extra, Meter
+        case "divide":
+            durations = others * Second
+            return lambda: distances / durations, Meter / Second
+        case "sum":
+            return lambda: distances.sum(), Meter
+    raise ValueError(operation)
+
+
 def _expected(operation: str, left: list[int], right: list[int]) -> Iterable[float]:
     # Keep the original integer tenths so the reference sum never accumulates
     # rounding errors from adding floats.
@@ -89,6 +113,8 @@ def list_workload(library: str, name: str) -> Callable[[], object]:
         workload, unit = _native(operation, values, others), None
     elif library == "measured":
         workload, unit = _measured(operation, values, others)
+    elif library == "column":
+        workload, unit = _column(operation, values, others)
     else:
         raise ValueError(f"{library} does not support list workloads")
 

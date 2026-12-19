@@ -34,6 +34,7 @@ class _Scale(NamedTuple):
 
 
 Ratio = _Scale | _Affine
+Path = List[Ratio]
 
 _ratios: Dict[Unit, Dict[Unit, Ratio]] = defaultdict(dict)
 
@@ -110,10 +111,14 @@ def convert(quantity: Quantity, other_unit: Unit) -> Quantity:
     if quantity.unit is other_unit:
         return Quantity(quantity.magnitude, other_unit)
 
-    magnitude = quantity.magnitude
-    for step in _plan_conversion(quantity.unit, other_unit):
+    path = _plan_conversion(quantity.unit, other_unit)
+    return Quantity(_convert_magnitude(quantity.magnitude, path), other_unit)
+
+
+def _convert_magnitude(magnitude: Numeric, path: Path) -> Numeric:
+    for step in path:
         magnitude = step.convert(magnitude)
-    return Quantity(magnitude, other_unit)
+    return magnitude
 
 
 def convert_interval(quantity: Quantity, other_unit: Unit) -> Quantity:
@@ -124,13 +129,12 @@ def convert_interval(quantity: Quantity, other_unit: Unit) -> Quantity:
     return Quantity(magnitude, other_unit)
 
 
-def _exact(left: Quantity, right: Quantity) -> _Affine | None:
-    path = _plan_conversion(left.unit, right.unit)
+def _exact(path: Path, left: Numeric, right: Numeric) -> _Affine | None:
     if (
         len(path) == 1
         and isinstance(path[0], _Affine)
-        and _finite(left.magnitude)
-        and _finite(right.magnitude)
+        and _finite(left)
+        and _finite(right)
     ):
         return path[0]
     return None
@@ -141,23 +145,27 @@ def combine(left: Quantity, right: Quantity, *, subtract: bool) -> Quantity:
     a, b = left.magnitude, right.magnitude
     # Fractions discard significant trailing zeros in Decimal readings.
     # Only floats need normalization when the units already agree.
-    if (
-        left.unit is right.unit
-        and not isinstance(a, float)
-        and not isinstance(b, float)
-    ):
+    same_unit = left.unit is right.unit
+    if same_unit and not isinstance(a, float) and not isinstance(b, float):
         return Quantity(_sub(a, b) if subtract else _add(a, b), left.unit)
 
-    transform = _exact(right, left)
+    path = _plan_conversion(right.unit, left.unit)
+    magnitude = _combine_magnitudes(a, b, path, same_unit, subtract=subtract)
+    return Quantity(magnitude, left.unit)
+
+
+def _combine_magnitudes(
+    a: Numeric, b: Numeric, path: Path, same_unit: bool, *, subtract: bool = False
+) -> Numeric:
+    transform = _exact(path, b, a)
     if transform is not None:
         # A converted operand can round to the other operand, losing the
         # entire difference even when it is representable in the result.
         x, y = _reading(a), transform.apply(b)
-        magnitude = transform.rounded(x - y if subtract else x + y, a, b)
-    else:
-        converted = right.in_unit(left.unit).magnitude
-        magnitude = _sub(a, converted) if subtract else _add(a, converted)
-    return Quantity(magnitude, left.unit)
+        return transform.rounded(x - y if subtract else x + y, a, b)
+
+    converted = b if same_unit else _convert_magnitude(b, path)
+    return _sub(a, converted) if subtract else _add(a, converted)
 
 
 def comparable(left: Quantity, right: Quantity) -> tuple[Numeric, Numeric]:
@@ -168,16 +176,14 @@ def comparable(left: Quantity, right: Quantity) -> tuple[Numeric, Numeric]:
         second, first = comparable(right, left)
         return first, second
 
-    transform = _exact(left, right)
+    path = _plan_conversion(left.unit, right.unit)
+    transform = _exact(path, left.magnitude, right.magnitude)
     if transform is not None:
         a = transform.apply(left.magnitude)
         b = _reading(right.magnitude)
         return a.numerator * b.denominator, b.numerator * a.denominator
 
     return left.in_unit(right.unit).magnitude, right.magnitude
-
-
-Path = List[Ratio]
 
 
 @functools.lru_cache(maxsize=None)
