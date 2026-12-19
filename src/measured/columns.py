@@ -35,10 +35,9 @@ class Quantities(_ColumnCache, Sequence[Quantity]):
     unit to the constructor. Indexing gives one quantity. Slicing keeps
     the unit even when the slice is empty.
 
-    For finite float columns, the first conversion or addition streams
-    the readings. Reusing a column for exact conversions or additions
-    retains one ratio per reading until the column is released. Summation
-    alone retains only the float total.
+    Conversions and additions process readings as they go. Each operation
+    can reuse a bounded number of repeated float readings. A column of
+    finite floats remembers its sum when the total stays within float range.
 
     Examples:
 
@@ -101,7 +100,7 @@ class Quantities(_ColumnCache, Sequence[Quantity]):
         if len(path) == 1 and isinstance(path[0], _Affine):
             scale = path[0]
             if not scale.decimal and (readings := self._floats()):
-                ratios = readings.transformed(scale)
+                ratios = _ratios(readings.values, scale)
                 return Quantities(starmap(scale.round_ratio, ratios), other)
             if not _repeated(self.magnitudes):
                 return Quantities(map(scale.convert, self.magnitudes), other)
@@ -138,11 +137,13 @@ class Quantities(_ColumnCache, Sequence[Quantity]):
                 scale = path[0]
                 if left is right:
                     return Quantities(
-                        (scale.combine_ratios(r, r) for r in left.transformed()),
+                        (scale.combine_ratios(r, r) for r in _ratios(left.values)),
                         self.unit,
                     )
                 totals = map(
-                    scale.combine_ratios, left.transformed(), right.transformed(scale)
+                    scale.combine_ratios,
+                    _ratios(left.values),
+                    _ratios(right.values, scale),
                 )
                 return Quantities(totals, self.unit)
         add = _adder(self.unit, other, self.magnitudes)
@@ -164,7 +165,7 @@ class Quantities(_ColumnCache, Sequence[Quantity]):
             if floats.total is not None:
                 return Quantity(floats.total, self.unit)
             total = 0.0
-            for i, ratio in enumerate(floats.ratios or _ratios(floats.values)):
+            for i, ratio in enumerate(_ratios(floats.values)):
                 step = _IDENTITY.combine_ratios(_float_ratio(total), ratio)
                 if isinstance(step, Decimal):
                     # Overflow changes the type of every subsequent addition.
@@ -182,21 +183,7 @@ _IDENTITY = _Affine()
 @dataclass(slots=True)
 class _FloatReadings:
     values: tuple[float, ...]
-    used: bool = False
-    ratios: tuple[tuple[int, int], ...] = ()
     total: float | None = None
-
-    def transformed(self, scale: _Affine = _IDENTITY) -> Iterable[tuple[int, int]]:
-        if not self.used:
-            self.used = True
-            return _ratios(self.values, scale)
-        if not self.ratios:
-            # A conversion can be redefined. Only the source readings
-            # are independent of the current conversion plan.
-            self.ratios = tuple(_ratios(self.values))
-        if scale == _IDENTITY:
-            return self.ratios
-        return map(scale.apply_ratio, self.ratios)
 
 
 def _all_floats(values: tuple[Numeric, ...]) -> TypeGuard[tuple[float, ...]]:
