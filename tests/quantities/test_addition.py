@@ -7,7 +7,7 @@ from sys import float_info
 
 import pytest
 from hypothesis import example, given
-from hypothesis.strategies import integers
+from hypothesis.strategies import floats, integers
 
 from measured import Quantity, Unit, conversions
 from measured.hypothesis import base_units
@@ -134,6 +134,63 @@ def test_subtraction_requires_same_dimension() -> None:
 def test_integer_arithmetic_in_the_same_unit(a: int, b: int, unit: Unit) -> None:
     assert (a * unit + b * unit).magnitude == a + b
     assert (a * unit - b * unit).magnitude == a - b
+
+
+@given(a=integers(-(10**12), 10**12), b=integers(-(10**12), 10**12))
+@example(a=2**26 * 10_000 - 1, b=2**26 * 10_000)
+def test_four_decimal_places_round_only_after_arithmetic(a: int, b: int) -> None:
+    left = (a / 10_000) * Meter
+    right = (b / 10_000) * Meter
+
+    assert (left + right).magnitude == (a + b) / 10_000
+    assert (left - right).magnitude == (a - b) / 10_000
+
+
+@given(a=integers(-10_000, 10_000), b=integers(-10_000, 10_000))
+@example(a=1, b=3)
+@example(a=4, b=9)
+@example(a=5, b=4)
+def test_thirds_and_sevenths_round_only_after_arithmetic(a: int, b: int) -> None:
+    left = (a / 3) * Meter
+    right = (b / 7) * Meter
+
+    assert (left + right).magnitude == (7 * a + 3 * b) / 21
+    assert (left - right).magnitude == (7 * a - 3 * b) / 21
+
+
+@pytest.mark.parametrize(
+    "a, b, expected",
+    [
+        # Multiplication by 10,000 rounds the first reading to 9.
+        (0.0009000000000000001, -0.0009, 1e-19),
+        # The binary sum is exactly 1, where the step below is smaller.
+        (0.722551319038855, 0.27744868096114494, 0.9999999999999999),
+        # The binary sum already rounded before the step doubled.
+        (1.2955072937731973, 1.6791667796454433, 2.9746740734186408),
+    ],
+)
+def test_addition_preserves_digits_near_rounding_boundaries(
+    a: float, b: float, expected: float
+) -> None:
+    assert (a * Meter + b * Meter).magnitude == expected
+    assert (a * Meter - (-b) * Meter).magnitude == expected
+
+
+def test_adding_negative_zeroes_gives_positive_zero() -> None:
+    zero = -0.0 * Meter
+
+    assert copysign(1, (zero + zero).magnitude) == 1
+    assert copysign(1, (zero - 0.0 * Meter).magnitude) == 1
+
+
+@given(value=floats(allow_nan=False, allow_infinity=False))
+@example(value=1 / 3)
+@example(value=ulp(0.0))
+def test_opposite_float_readings_cancel_exactly(value: float) -> None:
+    length = value * Meter
+
+    assert (length + (-value) * Meter).magnitude == 0.0
+    assert (length - length).magnitude == 0.0
 
 
 @given(n=integers(2**53, 2**63), unit=base_units())
