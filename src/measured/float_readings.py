@@ -1,7 +1,7 @@
 """Interpret float readings as ratios of integers."""
 
 from decimal import Decimal
-from math import isqrt, ulp
+from math import isqrt, nextafter, ulp
 from sys import float_info
 
 _DECIMAL_SCALE = 10_000.0
@@ -33,9 +33,9 @@ def _decimal_bounds(places: int, steps: int) -> _Bounds:
     limit = min(limit, isqrt(steps // 2))
     tolerance = 0.5 * limit / steps
     # A match has a preceding remainder of at least 1/limit - tolerance.
-    # Round down in whole binary steps and leave another tolerance of
-    # slack. Since steps >= 2*limit**2, the cutoff still exceeds tolerance.
-    cutoff = (steps // limit - limit) / steps
+    # Form that bound as a single quotient of integers and step down
+    # to keep the cutoff strictly smaller even if division rounds up.
+    cutoff = nextafter((2 * steps - limit**2) / (2 * steps * limit), 0.0)
     return power, limit, cutoff, tolerance
 
 
@@ -47,6 +47,7 @@ class _DecimalGrid:
         "dyadic_mask",
         "coarse",
         "fine",
+        "short_scale",
         "fives",
         "shift",
         "half",
@@ -66,6 +67,7 @@ class _DecimalGrid:
         places = len(str(steps)) - 1
         self.coarse = _decimal_bounds(places, steps)
         self.fine = _decimal_bounds(places + 1, steps)
+        self.short_scale = 10 ** ((places + 3) // 4)
         self.fives = 5**places
         self.shift = bits - places
         self.half = 1 << (self.shift - 1)
@@ -75,9 +77,11 @@ class _DecimalGrid:
         self.high = self.half + radius
 
 
-# Fixed-point, nonintegral readings start at 1e-4 and end below 2**52.
-# Their spacing ranges from 2**-66 to 2**-1.
-_DECIMAL_GRIDS = {1 / (1 << bits): _DecimalGrid(bits) for bits in range(1, 67)}
+# Below 2**-52, steps >= 2**105. A nonzero p/q with 2*q**2 <= steps
+# lies at least 2**53 steps from zero, beyond any 53-bit significand.
+# At 2**-52 itself the downward step is smaller and the dyadic test
+# fails, so leave decimal rounding at that endpoint to the general path.
+_DECIMAL_GRIDS = {1 / (1 << bits): _DecimalGrid(bits) for bits in range(1, 105)}
 
 
 def _float_ratio(value: float) -> tuple[int, int]:
@@ -85,7 +89,7 @@ def _float_ratio(value: float) -> tuple[int, int]:
         return _general_float_ratio(value)
     if value.is_integer():
         return int(value), 1
-    if not 1e-4 <= (magnitude := abs(value)) < 2.0**52:
+    if not 2.0**-52 < (magnitude := abs(value)) < 2.0**52:
         return _general_float_ratio(value)
 
     grid = _DECIMAL_GRIDS[ulp(value)]
@@ -105,11 +109,10 @@ def _float_ratio(value: float) -> tuple[int, int]:
     if grid.low <= (rounded & grid.remainder_mask) <= grid.high:
         digits = rounded >> grid.shift
         power, limit, cutoff, tolerance = grid.coarse
-        # With at most 19 decimal places, five trailing zeros leave at
-        # most 14. The cube bound requires q < 10**5. The denominator
-        # d < 1/(10**5 * step) puts any other p/q more than a step
-        # away, since the gap is at least 1/(d*q).
-        if digits % 100_000 == 0:
+        # With k trailing zeros and 4k >= places, the decimal denominator
+        # d <= 10**(places - k) and the cube bound gives q <= 10**k.
+        # A different p/q lies at least 1/(d*q) away, more than a step.
+        if digits % grid.short_scale == 0:
             return digits, power
     else:
         # One more decimal place always works. A tie between decimal

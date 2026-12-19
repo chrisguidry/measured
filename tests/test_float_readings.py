@@ -32,7 +32,6 @@ def expected_reading(value: float) -> Fraction:
 @example(value=nextafter(float_info.min, 0.0))
 @example(value=float_info.min)
 @example(value=2**-51)
-@example(value=2**-52)
 # The same binary denominator fits the spacing bound only at the smaller value.
 @example(value=2**-13 + 2**-32)
 @example(value=2**-12 + 2**-32)
@@ -46,6 +45,8 @@ def test_float_readings_agree_with_a_bounded_fraction_search(value: float) -> No
 
 @given(n=integers(-(10**6), 10**6), d=integers(1, 10**6))
 @example(n=1, d=7)
+@example(n=1, d=2**52)
+@example(n=-1, d=2**52)
 # On a 17-place grid, 0.0532008382343 ends in four zeros. The fraction
 # still qualifies with those zeros removed because 14_793**3 < 10**13.
 @example(n=787, d=14_793)
@@ -66,3 +67,12 @@ def test_fraction_and_its_neighbors_have_distinct_readings(n: int, d: int) -> No
     assert _reading(below) == expected_reading(below)
     assert _reading(value) == expected_reading(value)
     assert _reading(above) == expected_reading(above)
+
+
+def test_scientific_notation_preserves_an_exact_binary_reading() -> None:
+    class Scientific(float):
+        def __str__(self) -> str:
+            return f"{self:.16e}"
+
+    value = Scientific(2**-51)
+    assert _reading(value) == Fraction(1, 2**51)
