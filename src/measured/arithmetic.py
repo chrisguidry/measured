@@ -2,7 +2,7 @@
 
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
-from math import hypot, isfinite, isqrt, lcm, ulp
+from math import gcd, hypot, isfinite, isqrt, lcm, ulp
 from sys import float_info
 from typing import NamedTuple, Union
 
@@ -48,6 +48,21 @@ def _sub(left: Numeric, right: Numeric) -> Numeric:
     return left - right
 
 
+def _decimal_ratio(numerator: int, denominator: int) -> Decimal:
+    if type(numerator) is not int or type(denominator) is not int or not denominator:
+        # Let Fraction validate subclass ratios. A nonzero float subclass
+        # can render as zero and leave us with a zero denominator.
+        return _decimal(Fraction(numerator, denominator))
+
+    # PyPy converts integers through strings. Reducing first can bring
+    # the operands below its digit limit.
+    divisor = gcd(numerator, denominator)
+    if denominator < 0:
+        # A positive denominator keeps an exact zero positive.
+        divisor = -divisor
+    return Decimal(numerator // divisor) / (denominator // divisor)
+
+
 def _mul(left: Numeric, right: Numeric) -> Numeric:
     if isinstance(left, Decimal) or isinstance(right, Decimal):
         # Exact types keep both operations from invoking subclass overrides.
@@ -60,7 +75,7 @@ def _mul(left: Numeric, right: Numeric) -> Numeric:
         if _mixed_readings(left, right):
             x, dx = _reading_ratio(left)
             y, dy = _reading_ratio(right)
-            return _decimal(Fraction(x * y, dx * dy))
+            return _decimal_ratio(x * y, dx * dy)
         return Decimal(left) * Decimal(right)
     return left * right
 
@@ -74,7 +89,7 @@ def _div(left: Numeric, right: Numeric) -> Numeric:
         if right and _mixed_readings(left, right):
             x, dx = _reading_ratio(left)
             y, dy = _reading_ratio(right)
-            return _decimal(Fraction(x * dy, dx * y))
+            return _decimal_ratio(x * dy, dx * y)
         return Decimal(left) / Decimal(right)
     try:
         return left / right

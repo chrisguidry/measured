@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
 from typing import cast
 
 import pytest
@@ -85,11 +85,16 @@ def test_cycling_inputs_start_together(case: str) -> None:
         ("divide_decimal_int", Decimal("4.00")),
         ("multiply_int_decimal", Decimal("36")),
         ("divide_int_decimal", Decimal("4")),
+        ("multiply_decimal_float", Decimal("0.75")),
+        ("divide_decimal_float", Decimal("12")),
+        ("multiply_float_decimal", Decimal("0.75")),
+        ("divide_float_decimal", Context().divide(1, 12)),
     ],
 )
-def test_decimal_scaling_keeps_significant_zeros(case: str, expected: Decimal) -> None:
-    native = workloads("native")[case]()
-    measured = workloads("measured")[case]()
+def test_decimal_scaling_preserves_digits(case: str, expected: Decimal) -> None:
+    with localcontext():
+        native = workloads("native")[case]()
+        measured = workloads("measured")[case]()
 
     assert isinstance(native, Decimal)
     assert isinstance(measured, Quantity)
