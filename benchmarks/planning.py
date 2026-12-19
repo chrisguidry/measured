@@ -4,7 +4,6 @@ import argparse
 import gc
 import json
 import platform
-import tracemalloc
 from itertools import permutations
 from statistics import median
 from time import perf_counter_ns
@@ -51,6 +50,8 @@ def timing(pairs: Pairs) -> dict[str, int]:
 
 
 def memory(pairs: Pairs) -> dict[str, int]:
+    import tracemalloc
+
     before = len(Unit._known)
     # Trace only the first sweep. Building the speed units also grows the
     # registry, and timing the sweep first would populate the plan cache.
@@ -72,8 +73,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--memory", action="store_true", help="trace the first sweep")
     args = parser.parse_args()
-    if tracemalloc.is_tracing():
-        parser.error("run without interpreter allocation tracing")
+    try:
+        import tracemalloc
+    except ImportError:
+        if args.memory:
+            parser.error("--memory requires an interpreter with tracemalloc")
+    else:
+        if tracemalloc.is_tracing():
+            parser.error("run without interpreter allocation tracing")
     pairs = speed_pairs()
     gc.collect()
     result = memory(pairs) if args.memory else timing(pairs)
