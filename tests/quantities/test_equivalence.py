@@ -215,6 +215,12 @@ def test_fractional_hours_convert_to_the_seconds_they_equal() -> None:
     assert hours.in_unit(Second).magnitude == 1980
 
 
+def test_overflowing_float_conversion_returns_decimal() -> None:
+    seconds = (1e308 * Hour).in_unit(Second)
+
+    assert seconds.magnitude == Decimal.from_float(1e308) * 3600
+
+
 def test_subnormal_float_conversion_preserves_binary_spacing() -> None:
     smallest = nextafter(0.0, inf)
 

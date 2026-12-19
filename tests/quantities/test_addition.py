@@ -1,6 +1,9 @@
 # https://en.wikipedia.org/wiki/Abelian_group
 
-from decimal import Decimal
+from decimal import Decimal, Inexact, Rounded, localcontext
+from fractions import Fraction
+from math import copysign, ulp
+from sys import float_info
 
 import pytest
 from hypothesis import example, given
@@ -8,8 +11,8 @@ from hypothesis.strategies import integers
 
 from measured import Quantity, Unit, conversions
 from measured.hypothesis import base_units
-from measured.si import Hertz, Meter, Milli, Minute, Second
-from measured.us import Foot, Inch
+from measured.si import Celsius, Hertz, Meter, Milli, Minute, Second
+from measured.us import Fahrenheit, Foot, Inch
 
 
 @pytest.mark.parametrize(
@@ -165,3 +168,34 @@ def test_arithmetic_keeps_the_left_unit(seconds: int, minutes: int) -> None:
     assert total.magnitude == seconds + 60 * minutes
     assert difference.unit is Second
     assert difference.magnitude == seconds - 60 * minutes
+
+
+@given(c=integers(-10000, 10000), f=integers(-10000, 10000))
+@example(c=1, f=322)
+def test_temperature_arithmetic_rounds_once(c: int, f: int) -> None:
+    left = (c / 10) * Celsius
+    right = (f / 10) * Fahrenheit
+    converted = Fraction(f - 320, 18)
+
+    assert (left + right).magnitude == float(Fraction(c, 10) + converted)
+    assert (left - right).magnitude == float(Fraction(c, 10) - converted)
+
+
+@given(n=integers(1, 499))
+def test_negative_difference_underflows_to_negative_zero(n: int) -> None:
+    difference = 0.0 * Meter - (n * ulp(0.0)) * (Milli * Meter)
+
+    assert difference.magnitude == 0.0
+    assert copysign(1, difference.magnitude) == -1
+
+
+def test_overflowing_float_sum_rounds_in_the_decimal_context() -> None:
+    length = float_info.max * Meter
+    with localcontext() as context:
+        context.prec = 10
+        context.clear_flags()
+        total = length + length
+
+        assert total.magnitude == Decimal("3.595386270E+308")
+        assert context.flags[Inexact]
+        assert context.flags[Rounded]
