@@ -148,6 +148,12 @@ the last case. The `multiply_float_int` and `divide_int_float` cases
 exercise different operand types. Run `python benchmarks/run.py --help`
 for the full catalog.
 
+`decimal_multiply` and `decimal_divide` scale `Decimal("12.00")` meters
+by `Decimal("3")`. The `multiply_decimal_int` and `divide_decimal_int` cases
+use the same length with an integer factor of 3. The `multiply_int_decimal`
+and `divide_int_decimal` cases scale an integer length of 12 meters by
+`Decimal("3")`.
+
 ## Lists of quantities
 
 Use `--lists` to compare lists of floats with lists of individual `Quantity`

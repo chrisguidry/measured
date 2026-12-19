@@ -50,6 +50,13 @@ def _sub(left: Numeric, right: Numeric) -> Numeric:
 
 def _mul(left: Numeric, right: Numeric) -> Numeric:
     if isinstance(left, Decimal) or isinstance(right, Decimal):
+        # Exact types keep both operations from invoking subclass overrides.
+        if type(left) is Decimal and (type(right) is Decimal or type(right) is int):
+            return left * right
+        if type(left) is int and type(right) is Decimal:
+            # PyPy's reflected multiplication reverses the operands in the
+            # InvalidOperation message for zero times infinity.
+            return Decimal(left) * right
         if _mixed_readings(left, right):
             x, dx = _reading_ratio(left)
             y, dy = _reading_ratio(right)
@@ -60,6 +67,10 @@ def _mul(left: Numeric, right: Numeric) -> Numeric:
 
 def _div(left: Numeric, right: Numeric) -> Numeric:
     if isinstance(left, Decimal) or isinstance(right, Decimal):
+        if type(left) is Decimal and (type(right) is Decimal or type(right) is int):
+            return left / right
+        if type(left) is int and type(right) is Decimal:
+            return Decimal(left) / right
         if right and _mixed_readings(left, right):
             x, dx = _reading_ratio(left)
             y, dy = _reading_ratio(right)

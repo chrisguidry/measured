@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import cast
 
 import pytest
@@ -75,6 +76,26 @@ def test_cycling_inputs_start_together(case: str) -> None:
     assert numbers[0] != numbers[1]
     assert numbers[0] == numbers[-1]
     assert readings == pytest.approx(numbers, rel=1e-12, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    "case, expected",
+    [
+        ("multiply_decimal_int", Decimal("36.00")),
+        ("divide_decimal_int", Decimal("4.00")),
+        ("multiply_int_decimal", Decimal("36")),
+        ("divide_int_decimal", Decimal("4")),
+    ],
+)
+def test_decimal_scaling_keeps_significant_zeros(case: str, expected: Decimal) -> None:
+    native = workloads("native")[case]()
+    measured = workloads("measured")[case]()
+
+    assert isinstance(native, Decimal)
+    assert isinstance(measured, Quantity)
+    assert measured.unit == Meter
+    assert isinstance(measured.magnitude, Decimal)
+    assert native.as_tuple() == measured.magnitude.as_tuple() == expected.as_tuple()
 
 
 @pytest.mark.parametrize("case", ["multiply_int_float", "divide_int_float"])
