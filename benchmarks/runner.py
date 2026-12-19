@@ -5,7 +5,7 @@ from argparse import Namespace
 from importlib import import_module
 from pathlib import Path
 
-from lists import LIST_CASES, list_workload
+from lists import DEFAULT_LIST_CASES, LIST_CASES, list_workload
 from workloads import workloads
 
 
@@ -72,7 +72,8 @@ def main() -> None:
             parser.error(
                 f"unknown {args.library} case {case!r}, choose from {', '.join(cases)}"
             )
-    names = dict.fromkeys(args.case or cases)
+    defaults = DEFAULT_LIST_CASES if args.lists else scalars
+    names = dict.fromkeys(args.case or defaults)
     runner.metadata["library"] = args.library
     for index, name in enumerate(names):
         if args.lists:
