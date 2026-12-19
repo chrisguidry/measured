@@ -165,6 +165,7 @@ def test_decimal_and_float_readings_agree_on_the_same_scale(unit: Unit) -> None:
     [
         "9.1234567",
         "10.1234567",
+        "1125899906842624.2",  # A float step here is a quarter meter.
         "0.123456789",  # 13566680/109890109 also rounds to this float.
     ],
 )
@@ -202,6 +203,9 @@ def test_scaling_by_a_fraction_recovers_whole_meters(
 # These fractions differ from their floats by 49,459 / 99,855 of a step.
 @example(numerator=-698_986, denominator=99_855)
 @example(numerator=698_986, denominator=99_855)
+# The reciprocal of the preceding remainder rounds to 196,773.
+@example(numerator=366_823, denominator=196_772)
+@example(numerator=-366_823, denominator=196_772)
 def test_scaling_recovers_whole_meters_with_large_denominators(
     numerator: int, denominator: int
 ) -> None:
@@ -226,6 +230,29 @@ def test_fractional_meters_at_the_precision_limit(
     length = Decimal(denominator) * Meter
 
     assert (length * (numerator / denominator)).magnitude == meters
+
+
+@given(
+    a=integers(-840 * 2**14, 840 * 2**14),
+    b=integers(-840 * 2**14, 840 * 2**14),
+)
+@example(a=840 * 2**14 - 1, b=1)
+@example(a=840 * 2**14, b=-1)
+@example(a=280, b=120)
+def test_adding_fractional_meters_rounds_once(a: int, b: int) -> None:
+    left = (a / 840) * Meter
+    right = (b / 840) * Meter
+
+    assert (left + right).magnitude == (a + b) / 840
+    assert (left - right).magnitude == (a - b) / 840
+
+
+def test_a_neighbor_of_a_fraction_is_still_distinct() -> None:
+    reading = 25 / 840
+    neighbor = nextafter(reading, inf)
+
+    assert neighbor * 840 == 25
+    assert (neighbor * Meter - reading * Meter).magnitude > 0
 
 
 def test_fractional_hours_convert_to_the_seconds_they_equal() -> None:

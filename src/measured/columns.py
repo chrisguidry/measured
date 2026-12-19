@@ -6,8 +6,8 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import lru_cache, reduce
-from itertools import starmap
-from math import isfinite
+from itertools import islice, starmap
+from math import isfinite, lcm
 from operator import truediv
 from sys import float_info
 from typing import TypeGuard, overload
@@ -15,6 +15,7 @@ from typing import TypeGuard, overload
 from measured import NUMERIC_CLASSES, Numeric, Quantity, Unit
 from measured.arithmetic import (
     _DECIMAL_SCALE,
+    _FRACTION_SCALE,
     _IDENTITY,
     _add,
     _add_floats,
@@ -148,9 +149,7 @@ class Quantities(_ColumnCache, Sequence[Quantity]):
                 if scale is _IDENTITY:
                     if left is right:
                         return Quantities(map(_double, left.values), self.unit)
-                    if not (
-                        _cache_addends(left.values) or _cache_addends(right.values)
-                    ):
+                    if not _cache_addends(left.values, right.values):
                         return Quantities(
                             map(_add_floats, left.values, right.values), self.unit
                         )
@@ -178,8 +177,9 @@ class Quantities(_ColumnCache, Sequence[Quantity]):
         if floats and _plan_conversion(self.unit, self.unit) == [_IDENTITY]:
             if floats.total is not None:
                 return Quantity(floats.total, self.unit)
-            total = 0.0
-            for i, ratio in enumerate(_ratios(floats.values)):
+            total, start = _sum_prefix(floats.values)
+            ratios = _ratios(floats.values, start=start)
+            for i, ratio in enumerate(ratios, start):
                 step = _IDENTITY.combine_ratios(_float_ratio(total), ratio)
                 if isinstance(step, Decimal):
                     # Overflow changes the type of every subsequent addition.
@@ -206,25 +206,28 @@ def _all_floats(values: tuple[Numeric, ...]) -> TypeGuard[tuple[float, ...]]:
 
 def _converted_floats(values: tuple[float, ...], scale: _Affine) -> Iterable[Numeric]:
     p, q = scale.scale.as_integer_ratio()
+    if p != 1 or scale.offset:
+        return starmap(scale.round_ratio, _ratios(values, scale))
+
     # Division by an integer cannot overflow. Fold the decimal scale into
     # the divisor only when that product is exactly representable.
-    if (
-        p == 1
-        and not scale.offset
-        and q <= 2**53 // int(_DECIMAL_SCALE)
-        and _scaled_decimal(values[0]) is not None
-    ):
+    def divide(value: float) -> float:
+        n, d = _float_ratio(value)
+        return n / (d * q)
+
+    if q <= 2**53 // int(_DECIMAL_SCALE) and _scaled_decimal(values[0]) is not None:
         divisor = q * _DECIMAL_SCALE
 
-        def convert(value: float) -> Numeric:
+        def convert(value: float) -> float:
             if (scaled := _scaled_decimal(value)) is not None:
                 return scaled / divisor or 0.0
-            return scale.convert(value)
+            return divide(value)
 
-        if _repeated(values):
-            return map(lru_cache(_CACHE_SIZE)(convert), values)
-        return map(convert, values)
-    return starmap(scale.round_ratio, _ratios(values, scale))
+    else:
+        convert = divide
+    if _repeated(values):
+        return map(lru_cache(_CACHE_SIZE)(convert), values)
+    return map(convert, values)
 
 
 def _double(value: float) -> float | Decimal:
@@ -236,28 +239,79 @@ def _double(value: float) -> float | Decimal:
     return _add_floats(value, value)
 
 
+def _sum_prefix(values: tuple[float, ...]) -> tuple[float, int]:
+    # Within the same bound as _scaled_decimal, every rounded partial sum
+    # reads back as exactly this count of ten-thousandths. Resume ordinary
+    # addition before the first step that could change the next reading.
+    limit = 2**26 * _DECIMAL_SCALE
+    total = 0.0
+    for i, value in enumerate(values):
+        scaled = _scaled_decimal(value)
+        if scaled is None or abs(total + scaled) >= limit:
+            return _fractional_prefix(values, total / _DECIMAL_SCALE, i)
+        total += scaled
+    return total / _DECIMAL_SCALE, len(values)
+
+
+def _fraction_count(value: float, scale: float, bound: int) -> int | None:
+    if abs(value) < bound:
+        count = round(value * scale)
+        if count / scale == value:
+            return count
+    return None
+
+
+# Through sevenths the common denominator is 420. Below 2**18 a step
+# is at most 2**-35 < 1/420**4, so the same uniqueness argument as in
+# _add_floats applies to every reading and partial sum.
+_SUM_SCALE = float(lcm(*range(1, 8)))
+
+
+def _fractional_prefix(
+    values: tuple[float, ...], total: float, start: int
+) -> tuple[float, int]:
+    count = _fraction_count(total, _SUM_SCALE, 2**18)
+    if count is None:
+        return total, start
+    for i in range(start, len(values)):
+        term = _fraction_count(values[i], _SUM_SCALE, 2**18)
+        if term is None or abs(count + term) >= 2**18 * _SUM_SCALE:
+            return count / _SUM_SCALE, i
+        count += term
+    return count / _SUM_SCALE, len(values)
+
+
 _SAMPLE_SIZE = 128
 
 
-def _cache_addends(values: tuple[float, ...]) -> bool:
-    if not _repeated(values):
+def _cache_addends(left: tuple[float, ...], right: tuple[float, ...]) -> bool:
+    if not (_repeated(left) or _repeated(right)):
         return False
     # An initial run of short decimals can hide recurring fractions later
     # in the column. Sample across the column before skipping the cache.
-    stride = (len(values) + _SAMPLE_SIZE - 1) // _SAMPLE_SIZE
-    sample = values[::stride]
-    return 2 * len(set(sample)) < len(sample) or any(
-        _scaled_decimal(value) is None for value in sample
+    stride = (len(left) + _SAMPLE_SIZE - 1) // _SAMPLE_SIZE
+    a, b = left[::stride], right[::stride]
+    if 2 * len(set(a)) < len(a) or 2 * len(set(b)) < len(b):
+        return True
+    # Direct addition needs both columns to fit the same denominator.
+    sample = a + b
+    if all(_scaled_decimal(value) is not None for value in sample):
+        return False
+    return any(
+        _fraction_count(value, _FRACTION_SCALE, 2**14) is None for value in sample
     )
 
 
 def _ratios(
-    values: tuple[float, ...], scale: _Affine = _IDENTITY
+    values: tuple[float, ...], scale: _Affine = _IDENTITY, *, start: int = 0
 ) -> Iterable[tuple[int, int]]:
+    if start == len(values):
+        return ()
+    readings = islice(values, start, None) if start else values
     if _repeated(values):
         read = _float_ratio if scale is _IDENTITY else scale.apply_float
-        return map(lru_cache(_CACHE_SIZE)(read), values)
-    ratios = map(_float_ratio, values)
+        return map(lru_cache(_CACHE_SIZE)(read), readings)
+    ratios = map(_float_ratio, readings)
     if scale is _IDENTITY:
         return ratios
     p, q = scale.scale.as_integer_ratio()

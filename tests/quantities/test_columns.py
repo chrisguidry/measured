@@ -13,7 +13,7 @@ from hypothesis.strategies import decimals, floats, integers, lists, one_of, tup
 
 from measured import Length, Numeric, Prefix, Quantities, Quantity, Unit, conversions
 from measured.conversions import ConversionNotFound
-from measured.si import Celsius, Degree, Kilo, Meter, Milli, Radian, Second
+from measured.si import Celsius, Degree, Kilo, Meter, Milli, Minute, Radian, Second
 from measured.us import Fahrenheit
 
 counts = integers(-1_000_000, 1_000_000)
@@ -98,6 +98,7 @@ def test_convert(values: list[Numeric], source: Unit, target: Unit) -> None:
 @given(pairs=lists(tuples(readings, readings)))
 @example(pairs=[(0.1, 0.2)])
 @example(pairs=[(1 / 3, 0.2), (1 / 3, 0.3)])
+@example(pairs=[(1 / 16, 1 / 7), (1 / 16, 1 / 7)])
 @example(pairs=[(2**55, 1 - 1000 * 2**55)])
 def test_add(pairs: list[tuple[Numeric, Numeric]], left: Unit, right: Unit) -> None:
     a = [x for x, _ in pairs] * left
@@ -150,6 +151,28 @@ def test_sum_is_left_to_right(values: list[Numeric]) -> None:
     assert total.unit is Meter
     assert repr(total.magnitude) == repr(expected.magnitude)
     assert type(total.magnitude) is type(expected.magnitude)
+
+
+@given(values=lists(tenths_of_millimeters, min_size=1))
+@example(values=[-1, 1, 0])
+@example(values=[2**25 * 10_000, 2**25 * 10_000, -1])
+def test_decimal_column_sum_matches_sequential_addition(values: list[int]) -> None:
+    column = [v / 10_000 for v in values] * Meter
+    expected = sum(column, 0.0 * Meter)
+
+    assert repr(column.sum().magnitude) == repr(expected.magnitude)
+
+
+@given(values=lists(integers(-(10**8), 10**8).map(lambda n: n / 420), min_size=1))
+@example(values=[0.1, 1 / 3, 1 / 7, 1 / 11])
+@example(values=[0.01, 1 / 7])
+@example(values=[1 / 3, 2.0**17, 2.0**17, -1 / 3])
+@example(values=[1 / 3, 1e308, 1e308, -1e308])
+def test_fractional_column_sum_matches_sequential_addition(values: list[float]) -> None:
+    column = values * Meter
+    expected = sum(column, 0.0 * Meter)
+
+    assert repr(column.sum().magnitude) == repr(expected.magnitude)
 
 
 @pytest.mark.parametrize("unit", [Meter, Kilo * Meter])
@@ -281,8 +304,17 @@ def test_overflowing_conversion_reduces_the_ratio_before_decimal() -> None:
     assert ([0.1, 0.1] * source).in_unit(Meter).magnitudes == (Decimal("1e4299"),) * 2
 
 
-def test_float_sum_continues_in_decimal_after_overflow() -> None:
-    column = [1e308, 9e307, -1e308] * Meter
+def test_fractional_minutes_beyond_float_range_use_decimal() -> None:
+    seconds = 10**400 + 1
+    minutes = ([seconds] * Second).in_unit(Minute)
+
+    assert isinstance(minutes[0].magnitude, Decimal)
+    assert_readings(minutes, Minute, [(seconds * Second).in_unit(Minute)])
+
+
+@pytest.mark.parametrize("prefix", [[], [0.1, 0.2]])
+def test_float_sum_continues_in_decimal_after_overflow(prefix: list[float]) -> None:
+    column = [*prefix, 1e308, 9e307, -1e308] * Meter
 
     with localcontext(prec=4) as context:
         context.clear_flags()

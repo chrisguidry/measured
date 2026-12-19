@@ -1,10 +1,20 @@
-from math import ulp
+from math import inf, nextafter, ulp
 
 from hypothesis import example, given
 from hypothesis.strategies import integers
 
 from measured import Length
-from measured.si import Celsius, Hour, Kelvin, Meter, Minute, Second
+from measured.si import (
+    Celsius,
+    Degree,
+    Hour,
+    Kelvin,
+    Kilo,
+    Meter,
+    Minute,
+    Radian,
+    Second,
+)
 from measured.us import Foot, Inch, Mile
 
 
@@ -72,6 +82,73 @@ def test_dictionary_keys_remain_valid_when_a_conversion_is_registered() -> None:
 
     assert readings[1 * stride] == readings[2 * pace] == "short"
     assert readings[2 * stride] == readings[4 * pace] == "long"
+
+
+def test_comparison_and_addition_follow_a_redefined_conversion() -> None:
+    step = Length.unit("adjustable step", "adjustable-step")
+    step.equals(2 * Meter)
+    distance = 1.25 * step
+    reference = 2.5 * Meter
+
+    assert distance == reference
+    assert (reference + distance).magnitude == 5.0
+
+    step.equals(3 * Meter)
+
+    assert distance > reference
+    assert reference < distance
+    assert (reference + distance).magnitude == 6.25
+
+
+def test_comparison_respects_a_float_subclass_reading() -> None:
+    class Rounded(float):
+        def __str__(self) -> str:
+            return f"{self:.1f}"
+
+    duration = Rounded(1.25) * Minute
+
+    assert duration == 72 * Second
+    assert duration < 73.0 * Second
+    assert (73.0 * Second - duration).magnitude == 1.0
+
+
+def test_infinite_durations_keep_their_order_across_units() -> None:
+    assert -inf * Minute < 0.0 * Second < inf * Minute
+    assert inf * Minute == inf * Second
+
+
+def test_approximate_angle_conversions_preserve_order() -> None:
+    assert 57.0 * Degree < 1.0 * Radian < 58.0 * Degree
+    assert 58.0 * Degree > 1.0 * Radian > 57.0 * Degree
+
+
+def test_cross_unit_comparison_distinguishes_adjacent_floats() -> None:
+    # Multiplying the middle float by 1000 rounds just below 1001.
+    km = Kilo * Meter
+    distance = 1001.0 * Meter
+    shorter = nextafter(1.001, -inf) * km
+    longer = nextafter(1.001, inf) * km
+
+    assert distance == 1.001 * km == distance
+    assert shorter < distance < longer
+    assert longer > distance > shorter
+
+
+def test_order_survives_overflow_of_both_scaled_readings() -> None:
+    feet = 1e308 * Foot
+    meters = 1e308 * Meter
+
+    assert feet < meters
+    assert meters > feet
+    assert feet != meters
+
+
+def test_order_when_the_scale_exceeds_float_range() -> None:
+    span = Length.unit("vast span", "vast-span")
+    span.equals(10**400 * Meter)
+    distance = 1e-300 * span
+
+    assert 1e99 * Meter < distance < 1e101 * Meter
 
 
 def test_equality_and_order_agree_across_a_non_integer_scale() -> None:
