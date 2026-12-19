@@ -58,6 +58,23 @@ point. The check releases each result and keeps the inputs alive across
 three calls. After garbage collection it allows at most 8 KiB above the
 starting point, so a cache that grows with the number of readings fails.
 
+## Measure conversion planning
+
+Run each command in a fresh process. Set `PYTHONPATH` to another checkout's
+`src` directory to measure that revision with the same runner. The JSON
+includes the path to the imported package.
+
+```bash
+PYTHONHASHSEED=729 PYTHONPATH=src python -m benchmarks.planning
+PYTHONHASHSEED=729 PYTHONPATH=src python -m benchmarks.planning --memory
+```
+
+The runner builds quantities of magnitude 42 before measuring all 1,560
+directed conversions between 40 speed units. It reports nanoseconds for
+the first sweep and the median of five more sweeps. The memory run traces
+only the first sweep and reports peak bytes, bytes still live after garbage
+collection, and how many units the conversions registered.
+
 ## Time individual workloads with pyperf
 
 Run from the repository root on a quiet machine. Replace `2` with one logical
