@@ -112,13 +112,17 @@ def _finite(value: Numeric) -> bool:
 
 
 def _reading(value: Numeric) -> Fraction:
-    # Decimal rendering loses relative precision at the subnormal boundary.
-    if (
-        not isinstance(value, float)
-        or value.is_integer()
-        or abs(value) < float_info.min
-    ):
+    if not isinstance(value, float):
         return Fraction(value)
+    return Fraction(*_float_ratio(value))
+
+
+def _float_ratio(value: float) -> tuple[int, int]:
+    # A float annotation accepts ints, which lack is_integer() on Python 3.11.
+    assert isinstance(value, float)
+    # Decimal rendering loses relative precision at the subnormal boundary.
+    if value.is_integer() or abs(value) < float_info.min:
+        return value.as_integer_ratio()
 
     # Only built-in floats guarantee this spelling. Subclasses can
     # customize str(), so let Decimal interpret their readings.
@@ -126,24 +130,24 @@ def _reading(value: Numeric) -> Fraction:
     if type(value) is float and isfinite(value) and "e" not in text:
         whole, _, tail = text.partition(".")
         places = len(tail)
-        decimal = Fraction(int(whole + tail), 10**places)
+        decimal = int(whole + tail), 10**places
     else:
         reading = Decimal(text)
-        decimal = Fraction(reading)
+        decimal = reading.as_integer_ratio()
         places = -int(reading.as_tuple().exponent)
 
     steps = ulp(value).as_integer_ratio()[1]
     limit = isqrt(steps // 2)
     # A different fraction is at least 1/(decimal denominator × limit)
     # away. Skip the search when that exceeds one float step.
-    if decimal.denominator * limit < steps:
+    if decimal[1] * limit < steps:
         return decimal
 
     # An exact binary fraction within the bound needs no inference.
     # Its shortest decimal can omit digits, as with gigabits in gibibits.
     numerator, denominator = value.as_integer_ratio()
     if denominator <= limit:
-        return Fraction(numerator, denominator)
+        return numerator, denominator
 
     # Fractions with denominators at most d differ by at least 1/d².
     # Require another factor of d in decimal precision to distinguish
@@ -154,7 +158,7 @@ def _reading(value: Numeric) -> Fraction:
         return decimal
     p, q = _last_convergent(numerator, denominator, limit)
     if p / q == value and q**3 <= 10**places:
-        return Fraction(p, q)
+        return p, q
     return decimal
 
 
@@ -187,6 +191,13 @@ def _last_convergent(n: int, d: int, limit: int) -> tuple[int, int]:
         n, d = d, remainder
 
 
+def _round_ratio(numerator: int, denominator: int) -> float | Decimal:
+    try:
+        return numerator / denominator
+    except OverflowError:
+        return _decimal(Fraction(numerator, denominator))
+
+
 class _Affine(NamedTuple):
     scale: Fraction = Fraction(1)
     offset: Fraction = Fraction(0)
@@ -212,9 +223,28 @@ class _Affine(NamedTuple):
             result += self.offset
         return result
 
+    def _apply_float(self, value: float) -> tuple[int, int]:
+        # Division rounds the final ratio directly, so we can skip
+        # reducing each intermediate fraction to lowest terms.
+        n, d = _float_ratio(value)
+        n *= self.scale.numerator
+        d *= self.scale.denominator
+        if self.offset:
+            p, q = self.offset.as_integer_ratio()
+            return n * q + p * d, d * q
+        return n, d
+
+    def combine_floats(self, a: float, b: float, subtract: bool) -> float | Decimal:
+        x, dx = _float_ratio(a)
+        y, dy = self._apply_float(b)
+        numerator = x * dy - y * dx if subtract else x * dy + y * dx
+        return _round_ratio(numerator, dx * dy)
+
     def convert(self, value: Numeric) -> Numeric:
         if not _finite(value):
             return _mul(value, self.scale.numerator)
+        if type(value) is float and not self.decimal:
+            return _round_ratio(*self._apply_float(value))
         return self.rounded(self.apply(value), value)
 
     def rounded(self, result: Fraction, *inputs: Numeric) -> Numeric:

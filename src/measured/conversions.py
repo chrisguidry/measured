@@ -161,6 +161,8 @@ def _combine_magnitudes(
     if transform is not None:
         # A converted operand can round to the other operand, losing the
         # entire difference even when it is representable in the result.
+        if type(a) is float and type(b) is float and not transform.decimal:
+            return transform.combine_floats(a, b, subtract)
         x, y = _reading(a), transform.apply(b)
         return transform.rounded(x - y if subtract else x + y, a, b)
 
