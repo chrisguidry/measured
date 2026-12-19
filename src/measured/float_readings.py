@@ -1,13 +1,11 @@
 """Interpret float readings as ratios of integers."""
 
 from decimal import Decimal
-from math import isqrt, lcm, ulp
+from math import isqrt, ulp
 from sys import float_info
 
 _DECIMAL_SCALE = 10_000.0
 _DECIMAL_DENOMINATOR = int(_DECIMAL_SCALE)
-_FRACTION_DENOMINATOR = lcm(*range(1, 9))
-_FRACTION_SCALE = float(_FRACTION_DENOMINATOR)
 
 
 def _scaled_decimal(value: float) -> float | None:
@@ -25,78 +23,88 @@ def _scaled_decimal(value: float) -> float | None:
 _Bounds = tuple[int, int, float, float]
 
 
-def _decimal_bounds(places: int, bits: int) -> _Bounds:
+def _decimal_bounds(places: int, steps: int) -> _Bounds:
     power = 10**places
     # A floating cube root can round down just below an integer.
     limit = int(power ** (1 / 3))
     if (limit + 1) ** 3 <= power:
         limit += 1
     assert limit**3 <= power < (limit + 1) ** 3
-    limit = min(limit, isqrt((1 << bits) // 2))
-    return power, limit, 0.5 / limit, 0.5 * limit / (1 << bits)
+    limit = min(limit, isqrt(steps // 2))
+    tolerance = 0.5 * limit / steps
+    # A match has a preceding remainder of at least 1/limit - tolerance.
+    # Round down in whole binary steps and leave another tolerance of
+    # slack. Since steps >= 2*limit**2, the cutoff still exceeds tolerance.
+    cutoff = (steps // limit - limit) / steps
+    return power, limit, cutoff, tolerance
 
 
-def _decimal_grid(
-    bits: int,
-) -> tuple[float, int, _Bounds, _Bounds, int, int, int, int, int, int]:
-    # At this spacing, one step is 2**-bits. Choose the last decimal
-    # place where one step is still narrower than a decimal interval.
-    places = len(str(1 << bits)) - 1
-    fives = 5**places
-    shift = bits - places
-    half = 1 << (shift - 1)
-    radius = fives // 2
-    return (
-        float(1 << bits),
-        (1 << (bits // 2 + 1)) - 1,
-        _decimal_bounds(places, bits),
-        _decimal_bounds(places + 1, bits),
-        fives,
-        shift,
-        half,
-        (1 << shift) - 1,
-        half - radius,
-        half + radius,
+class _DecimalGrid:
+    """The two decimal precisions to try for a given float spacing."""
+
+    __slots__ = (
+        "scale",
+        "dyadic_mask",
+        "coarse",
+        "fine",
+        "fives",
+        "shift",
+        "half",
+        "remainder_mask",
+        "low",
+        "high",
     )
 
+    def __init__(self, bits: int) -> None:
+        steps = 1 << bits
+        self.scale = float(steps)
+        self.dyadic_mask = (1 << (bits // 2 + 1)) - 1
 
-_DECIMAL_GRIDS = {1 / (1 << bits): _decimal_grid(bits) for bits in range(1, 67)}
+        # At this precision a decimal interval is wider than one float
+        # step. With one more decimal place it is narrower, so at least
+        # one decimal will round to the reading.
+        places = len(str(steps)) - 1
+        self.coarse = _decimal_bounds(places, steps)
+        self.fine = _decimal_bounds(places + 1, steps)
+        self.fives = 5**places
+        self.shift = bits - places
+        self.half = 1 << (self.shift - 1)
+        self.remainder_mask = (1 << self.shift) - 1
+        radius = self.fives // 2
+        self.low = self.half - radius
+        self.high = self.half + radius
+
+
+# Fixed-point, nonintegral readings start at 1e-4 and end below 2**52.
+# Their spacing ranges from 2**-66 to 2**-1.
+_DECIMAL_GRIDS = {1 / (1 << bits): _DecimalGrid(bits) for bits in range(1, 67)}
 
 
 def _float_ratio(value: float) -> tuple[int, int]:
-    if type(value) is not float or not 1e-4 <= (magnitude := abs(value)) < 2.0**52:
-        # Decimal rendering loses precision at the subnormal boundary.
-        assert isinstance(value, float)
-        if value.is_integer() or abs(value) < float_info.min:
-            return value.as_integer_ratio()
+    if type(value) is not float:
+        return _general_float_ratio(value)
+    if value.is_integer():
+        return int(value), 1
+    if not 1e-4 <= (magnitude := abs(value)) < 2.0**52:
         return _general_float_ratio(value)
 
-    # The same bound as in _add_floats covers halves through eighths.
-    scaled = float(value * _FRACTION_SCALE)
-    if (
-        scaled.is_integer()
-        and magnitude < 2.0**14
-        and scaled / _FRACTION_SCALE == value
-    ):
-        return int(scaled), _FRACTION_DENOMINATOR
-
     grid = _DECIMAL_GRIDS[ulp(value)]
-    scale, dyadic_mask, coarse, fine, fives, shift, half, mask, low, high = grid
-    significand = int(value * scale)
+    significand = int(value * grid.scale)
     # With spacing 2**-bits, a binary denominator 2**b qualifies when
     # 2*b < bits. Reducing significand / 2**bits cancels one factor of
     # two for each trailing zero.
-    if (significand & dyadic_mask) == 0:
+    if (significand & grid.dyadic_mask) == 0:
         return value.as_integer_ratio()
 
-    # value * 10**places = product / 2**shift. After adding half
-    # the denominator, the low bits must be within fives/2 of the
-    # center for the nearest decimal to round back to this float.
-    product = significand * fives
-    rounded = product + half
-    if low <= (rounded & mask) <= high:
-        digits = rounded >> shift
-        power, limit, cutoff, tolerance = coarse
+    # value * 10**places = product / 2**shift. Adding half the
+    # denominator rounds to the nearest integer. One float step changes
+    # product by 5**places, so the remainder must be within half that
+    # distance of the center for the decimal to round back to value.
+    product = significand * grid.fives
+    rounded = product + grid.half
+    if grid.low <= (rounded & grid.remainder_mask) <= grid.high:
+        digits = rounded >> grid.shift
+        power, limit, cutoff, tolerance = grid.coarse
         # With at most 19 decimal places, five trailing zeros leave at
         # most 14. The cube bound requires q < 10**5. The denominator
         # d < 1/(10**5 * step) puts any other p/q more than a step
@@ -106,13 +114,13 @@ def _float_ratio(value: float) -> tuple[int, int]:
     else:
         # One more decimal place always works. A tie between decimal
         # spellings selects the even one, as in the shortest float repr.
-        rounded = 10 * product + half
-        digits = rounded >> shift
-        if (rounded & mask) == 0:
+        rounded = 10 * product + grid.half
+        digits = rounded >> grid.shift
+        if (rounded & grid.remainder_mask) == 0:
             digits &= ~1
-        power, limit, cutoff, tolerance = fine
+        power, limit, cutoff, tolerance = grid.fine
 
-    previous = _previous_remainder(magnitude, 1.0, cutoff, tolerance)
+    previous = _previous_remainder(1.0, magnitude % 1.0, cutoff, tolerance)
     if previous is None:
         return digits, power
 
@@ -124,12 +132,18 @@ def _float_ratio(value: float) -> tuple[int, int]:
         # A different decimal with denominator d is at least 1/(d*q)
         # away. If 1/step >= q**4, then d >= q**3 even after trimming
         # trailing zeros. Otherwise verify against the shortest spelling.
-        if digits % 10 or q**4 <= scale:
+        if digits % 10 or q**4 <= grid.scale:
             return p, q
     return _general_float_ratio(value)
 
 
 def _general_float_ratio(value: float) -> tuple[int, int]:
+    # A float annotation accepts ints, which lack is_integer() on Python 3.11.
+    assert isinstance(value, float)
+    # Decimal rendering loses precision at the subnormal boundary.
+    if value.is_integer() or abs(value) < float_info.min:
+        return value.as_integer_ratio()
+
     # Subclasses can customize str(), so let Decimal interpret their readings.
     reading = Decimal(str(value))
     decimal = reading.as_integer_ratio()
@@ -167,8 +181,8 @@ def _previous_remainder(
     # of the smaller operand's spacing, and the remainder is smaller still.
     # In units of the initial denominator, a matching convergent p/q
     # with q ≤ Q has remainder r = |qx - p| ≤ q × step/2 ≤ 1/(4q).
-    # The preceding remainder r′ satisfies
-    # q r′ + q′ r = 1, so r′ ≥ 3/(4q), safely above the cutoff 1/(2Q).
+    # The preceding remainder r′ satisfies q r′ + q′ r = 1. Since q′ ≤ q,
+    # r′ ≥ 1/Q - r, strictly above either cutoff.
     # By the time we stop, the remainder must be ≤ r ≤ Q × step/2.
     while current > cutoff:
         previous, current = current, previous % current

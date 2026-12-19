@@ -2,14 +2,13 @@
 
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
-from math import hypot, isfinite, isqrt, ulp
+from math import hypot, isfinite, isqrt, lcm, ulp
 from sys import float_info
 from typing import NamedTuple, Union
 
 from .float_readings import (
     _DECIMAL_DENOMINATOR,
     _DECIMAL_SCALE,
-    _FRACTION_SCALE,
     _float_ratio,
     _scaled_decimal,
 )
@@ -241,6 +240,9 @@ def _conversion_ratio(value: Numeric) -> tuple[int, int]:
     if type(value) is int or type(value) is Decimal:
         return value.as_integer_ratio()
     return _reading(value).as_integer_ratio()
+
+
+_FRACTION_SCALE = float(lcm(*range(1, 9)))
 
 
 def _add_floats(a: float, b: float) -> float | Decimal:

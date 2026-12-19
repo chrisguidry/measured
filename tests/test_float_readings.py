@@ -54,6 +54,8 @@ def test_float_readings_agree_with_a_bounded_fraction_search(value: float) -> No
 @example(n=366_823, d=196_772)
 @example(n=-4855, d=215_443)
 @example(n=-4855, d=215_444)
+# A cutoff of 1/q stops one remainder too early at this denominator limit.
+@example(n=229, d=2_154_434)
 @example(n=5, d=46_415_888)
 @example(n=5, d=46_415_889)
 def test_fraction_and_its_neighbors_have_distinct_readings(n: int, d: int) -> None:
