@@ -1,10 +1,11 @@
+from decimal import Decimal
 from typing import cast
 
 import pytest
 
 from benchmarks.lists import list_workload
 from measured import Quantities, Quantity, Unit
-from measured.si import Kilo, Meter, Second
+from measured.si import Celsius, Kilo, Meter, Second
 
 
 @pytest.mark.parametrize("size", [10, 1000, 100000])
@@ -96,3 +97,72 @@ def test_fresh_add_rebuilds_both_input_columns(monkeypatch: pytest.MonkeyPatch) 
     assert first == second
     assert first[0] is not second[0]
     assert first[1] is not second[1]
+
+
+@pytest.mark.parametrize(
+    "case, unit",
+    [
+        ("list_add_integers_1000", Meter),
+        ("list_add_decimals_1000", Meter),
+        ("list_self_add_1000", Meter),
+        ("list_add_recurring_1000", Meter),
+        ("list_repeat_long_1000", Meter),
+        ("list_add_cancel_1000", Meter),
+        ("list_add_thousandths_1000", Meter),
+        ("list_add_intermittent_1000", Meter),
+        ("list_add_tail_1000", Meter),
+        ("list_add_dense_1000", Meter),
+        ("list_add_fresh_1000", Meter),
+        ("list_hetero_add_1000", Meter),
+        ("list_convert_dyadic_1000", Kilo * Meter),
+        ("list_convert_short_1000", Kilo * Meter),
+        ("list_convert_repeating_1000", Kilo * Meter),
+        ("list_convert_scientific_1000", Kilo * Meter),
+        ("list_convert_fresh_1000", Kilo * Meter),
+        ("list_hetero_convert_1000", Kilo * Meter),
+        ("list_convert_offset_1000", Celsius),
+        ("list_add_offset_1000", Celsius),
+    ],
+)
+def test_list_profiles_agree(case: str, unit: Unit) -> None:
+    native = cast(list[float | Decimal], list_workload("native", case)())
+    measured = cast(list[Quantity], list_workload("measured", case)())
+    column = list_workload("column", case)()
+
+    assert isinstance(column, Quantities)
+    assert column.unit == unit
+    assert all(value.unit == unit for value in measured)
+    assert len(column) == len(measured) == len(native) == 1000
+    assert [float(v.magnitude) for v in measured] == pytest.approx(
+        list(map(float, native))
+    )
+    assert list(map(float, column.magnitudes)) == pytest.approx(
+        list(map(float, native))
+    )
+
+
+@pytest.mark.parametrize("profile", ["tenths", "recurring", "short"])
+def test_fresh_sum_profiles_agree(profile: str) -> None:
+    case = f"list_sum_{profile}_fresh_1000"
+    native = list_workload("native", case)()
+    measured = cast(Quantity, list_workload("measured", case)())
+    column = cast(Quantity, list_workload("column", case)())
+
+    assert measured.unit == column.unit == Meter
+    assert measured.magnitude == pytest.approx(native)
+    assert column.magnitude == pytest.approx(native)
+
+
+def test_initial_repeats_give_way_to_recurring_fractions() -> None:
+    values = cast(list[float], list_workload("native", "list_add_tail_1000")())
+
+    assert values[:128] == [0.4] * 128
+    assert values[128:] == [1 / 3 + 1 / 7] * 872
+
+
+def test_intermittent_readings_repeat_after_the_initial_run() -> None:
+    values = cast(list[float], list_workload("native", "list_add_intermittent_1000")())
+
+    assert values[:8] == [0.1 + 0.2] * 8
+    assert len(set(values[8:])) == 496
+    assert values[8:504] == values[504:]

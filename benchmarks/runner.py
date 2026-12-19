@@ -5,8 +5,12 @@ from argparse import Namespace
 from importlib import import_module
 from pathlib import Path
 
-from lists import DEFAULT_LIST_CASES, LIST_CASES, list_workload
-from workloads import workloads
+if __package__:
+    from .lists import DEFAULT_LIST_CASES, LIST_CASES, list_workload
+    from .workloads import workloads
+else:
+    from lists import DEFAULT_LIST_CASES, LIST_CASES, list_workload
+    from workloads import workloads
 
 
 def worker_args(command: list[str], args: Namespace) -> None:

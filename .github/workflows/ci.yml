@@ -64,6 +64,59 @@ jobs:
           flags: python-${{ matrix.python-version }}
           fail_ci_if_error: false
 
+  performance:
+    name: Performance on Python ${{ matrix.python-version }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.15.1", "3.11.13"]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The throughput check extracts a fixed reference from Git history.
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        id: python
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Check throughput
+        shell: bash
+        run: |
+          uv run --locked --no-dev python -m benchmarks.throughput \
+            --output "$RUNNER_TEMP/throughput.json" | tee "$RUNNER_TEMP/throughput.txt"
+
+      - name: Check memory
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        shell: bash
+        run: |
+          uv run --locked --no-dev python -m benchmarks.memory \
+            --output "$RUNNER_TEMP/memory.json" | tee "$RUNNER_TEMP/memory.txt"
+
+      - name: Summarize results and log raw samples
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          for check in throughput memory; do
+            if test -s "$RUNNER_TEMP/$check.txt"; then
+              {
+                echo "### $check"
+                echo '```'
+                cat "$RUNNER_TEMP/$check.txt"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if test -s "$RUNNER_TEMP/$check.json"; then
+              echo "::group::$check.json"
+              cat "$RUNNER_TEMP/$check.json"
+              echo "::endgroup::"
+            fi
+          done
+
   prek:
     name: Prek checks
     runs-on: ubuntu-26.04
@@ -92,7 +145,7 @@ jobs:
   all-checks-passed:
     name: All checks passed
     if: ${{ always() }}
-    needs: [test, prek]
+    needs: [test, prek, performance]
     runs-on: ubuntu-26.04
     timeout-minutes: 1
     steps:

@@ -1,12 +1,12 @@
 """Warm scalar operations with one untimed correctness check per operation."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from decimal import Decimal
 from importlib import import_module
 from itertools import cycle
 from math import isclose
 from random import Random
-from typing import Any
+from typing import Any, TypeVar
 
 Workload = Callable[[], object]
 
@@ -16,10 +16,23 @@ def _constructors(library: str) -> tuple[Callable[..., Any], Callable[[str], Any
         return (lambda value, unit: value), (lambda symbol: 1)
     if library == "measured":
         from measured import Quantity
-        from measured.si import Ampere, Centi, Hour, Kilo, Meter, Ohm, Second, Volt
+        from measured.si import (
+            Ampere,
+            Celsius,
+            Centi,
+            Hour,
+            Kilo,
+            Meter,
+            Ohm,
+            Second,
+            Volt,
+        )
+        from measured.us import Fahrenheit
 
         units = {
             "m": Meter,
+            "C": Celsius,
+            "F": Fahrenheit,
             "cm": Centi * Meter,
             "km": Kilo * Meter,
             "s": Second,
@@ -69,6 +82,18 @@ def _check(
         raise ValueError(f"{library} {name} returned {magnitude}, expected {expected}")
 
 
+T = TypeVar("T")
+
+
+def _cycle_for_check(values: list[T]) -> Iterator[T]:
+    # Exhaust the input iterator before timing. Validation consumes the
+    # last item of the second cycle and leaves the first ready for timing.
+    readings = cycle(values)
+    for _ in range(2 * len(values) - 1):
+        next(readings)
+    return readings
+
+
 def _addition(
     library: str,
     name: str,
@@ -76,16 +101,14 @@ def _addition(
     meter: Any,
     values: list[tuple[float, float]],
 ) -> Workload:
-    pairs = cycle((quantity(a, meter), quantity(b, meter)) for a, b in values)
+    pairs = _cycle_for_check(
+        [(quantity(a, meter), quantity(b, meter)) for a, b in values]
+    )
 
     def operation() -> Any:
         a, b = next(pairs)
         return a + b
 
-    # Fill cycle's cache before timing. Checking the last pair leaves the
-    # first pair ready for the first timed call.
-    for _ in range(len(values) - 1):
-        next(pairs)
     _check(library, name, operation(), sum(values[-1]), meter)
     return operation
 
@@ -189,6 +212,10 @@ def workloads(library: str) -> dict[str, Workload]:
         }.items():
             cases[name] = _addition(library, name, quantity, m, values)
 
+        _fixed_readings(library, add, quantity, unit)
+        _cross_unit_pairs(library, add, quantity, m, km)
+        _varying_readings(library, add, quantity, m, km)
+
     ratio = 32_000 * 31_557_600  # Ounces per US ton × seconds per Julian year.
     if library == "native":
         tons, ounces = 1000.0, 1000.0
@@ -198,3 +225,169 @@ def workloads(library: str) -> dict[str, Workload]:
         ounces = quantity(1000.0, Ounce / (JulianYear * ampere))
         add("complex_ratio", lambda: (tons / ounces).in_unit(One), ratio, One)
     return cases
+
+
+Register = Callable[[str, Workload, float | Decimal, Any], None]
+
+
+def _fixed_readings(
+    library: str,
+    add: Register,
+    quantity: Callable[..., Any],
+    unit: Callable[[str], Any],
+) -> None:
+    m, km, s = unit("m"), unit("km"), unit("s")
+    length = quantity(1234.5, m)
+    equivalent = quantity(1.2345, km)
+    meters, kilometer = quantity(1000, m), quantity(1, km)
+    distance, duration = quantity(7, m), quantity(3, s)
+    temperature = quantity(22.0, unit("C"))
+    fahrenheit = quantity(72.3, unit("F"))
+    decimal = quantity(Decimal("12.00"), m)
+    factor = Decimal("3")
+    add("decimal_multiply", lambda: decimal * factor, Decimal("36"), m)
+    add("decimal_divide", lambda: decimal / factor, Decimal("4"), m)
+    add("multiply", lambda: length * equivalent, 1523.99025, m * km)
+    add("multiply_unit", lambda: length * s, 1234.5, m * s)
+    add("divide_unit", lambda: length / s, 1234.5, m / s)
+    add("multiply_scalar", lambda: length * 2.5, 3086.25, m)
+    add("divide_scalar", lambda: length / 2.5, 493.8, m)
+    add("multiply_int", lambda: distance * duration, 21, m * s)
+    add("divide_int", lambda: distance / duration, 7 / 3, m / s)
+    add("multiply_int_float", lambda: distance * equivalent, 8.6415, m * km)
+    add("divide_int_float", lambda: distance / equivalent, 7 / 1.2345, m / km)
+    add("multiply_float_int", lambda: length * duration, 3703.5, m * s)
+    add("divide_float_int", lambda: length / duration, 411.5, m / s)
+    add("add_float_int", lambda: length + meters, 2234.5, m)
+    add("order_mixed", lambda: length < decimal, False, None)
+
+    if library == "native":
+        add("equal_length", lambda: length == equivalent * 1000, True, None)
+        add("equal_reverse", lambda: equivalent * 1000 == length, True, None)
+        add("equal_int_length", lambda: meters == kilometer * 1000, True, None)
+        add("equal_float_int", lambda: meters == equivalent * 1000, False, None)
+        add(
+            "order_temperature", lambda: temperature * 1.8 + 32 < fahrenheit, True, None
+        )
+        add("add_int_cross", lambda: meters + kilometer * 1000, 2000, m)
+        add("add_int_float_cross", lambda: meters + equivalent * 1000, 2234.5, m)
+        add("convert_int", lambda: meters / 1000, 1, km)
+        add("scalar_fresh_same", lambda: float(1.25) + float(2.75), 4, m)
+        add("scalar_fresh_mixed", lambda: float(1.25) + float(2.75) * 1000, 2751.25, m)
+        add(
+            "scalar_fresh_compare", lambda: float(1.25) < float(2.75) * 1000, True, None
+        )
+    else:
+        add("equal_length", lambda: length == equivalent, True, None)
+        add("equal_reverse", lambda: equivalent == length, True, None)
+        add("equal_int_length", lambda: meters == kilometer, True, None)
+        add("equal_float_int", lambda: meters == equivalent, False, None)
+        add("order_temperature", lambda: temperature < fahrenheit, True, None)
+        add("add_int_cross", lambda: meters + kilometer, 2000, m)
+        add("add_int_float_cross", lambda: meters + equivalent, 2234.5, m)
+        add("convert_int", lambda: meters.in_unit(km), 1, km)
+        add("scalar_fresh_same", lambda: (1.25 * m) + (2.75 * m), 4, m)
+        add("scalar_fresh_mixed", lambda: (1.25 * m) + (2.75 * km), 2751.25, m)
+        add("scalar_fresh_compare", lambda: (1.25 * m) < (2.75 * km), True, None)
+
+
+def _cross_unit_pairs(
+    library: str, add: Register, quantity: Callable[..., Any], m: Any, km: Any
+) -> None:
+    rng = Random(719)
+    pairs = [(rng.uniform(-10, 10), rng.uniform(-10, 10)) for _ in range(1024)]
+    lengths = [(quantity(x, m), quantity(y, km)) for x, y in pairs]
+    sums = _cycle_for_check(lengths)
+    comparisons = _cycle_for_check(lengths)
+    if library == "native":
+
+        def add_cross() -> Any:
+            x, y = next(sums)
+            return x + y * 1000
+
+        def order_cross() -> bool:
+            x, y = next(comparisons)
+            return x < y * 1000
+    else:
+
+        def add_cross() -> Any:
+            x, y = next(sums)
+            return x + y
+
+        def order_cross() -> bool:
+            x, y = next(comparisons)
+            return x < y
+
+    a, b = pairs[-1]
+    add("add_cross", add_cross, a + b * 1000, m)
+    add("order_cross", order_cross, a < b * 1000, None)
+
+
+def _varying_readings(
+    library: str, add: Register, quantity: Callable[..., Any], m: Any, km: Any
+) -> None:
+    rng = Random(729)
+    varied = [rng.uniform(-100, 100) for _ in range(1024)]
+    tenths = [rng.randrange(-999, 999) / 10 for _ in range(1024)]
+    for name, values in (("convert_varied", varied), ("convert_tenths", tenths)):
+        readings = _cycle_for_check([quantity(v, m) for v in values])
+        if library == "native":
+            add(
+                name,
+                lambda readings=readings: next(readings) / 1000,
+                values[-1] / 1000,
+                km,
+            )
+        else:
+            add(
+                name,
+                lambda readings=readings: next(readings).in_unit(km),
+                values[-1] / 1000,
+                km,
+            )
+
+    _fresh_readings(library, add, m, km)
+
+
+def _fresh_readings(library: str, add: Register, m: Any, km: Any) -> None:
+    def fresh_add(values: list[tuple[float, float]]) -> Workload:
+        inputs = _cycle_for_check(values)
+        if library == "native":
+
+            def operation() -> Any:
+                x, y = next(inputs)
+                return float(x) + float(y)
+        else:
+
+            def operation() -> Any:
+                x, y = next(inputs)
+                return x * m + y * m
+
+        return operation
+
+    rng = Random(729)
+    varied = [rng.uniform(-100, 100) for _ in range(1024)]
+    readings = _cycle_for_check(varied)
+    if library == "native":
+        add(
+            "scalar_fresh_convert",
+            lambda: float(next(readings)) / 1000,
+            varied[-1] / 1000,
+            km,
+        )
+    else:
+        add(
+            "scalar_fresh_convert",
+            lambda: (next(readings) * m).in_unit(km),
+            varied[-1] / 1000,
+            km,
+        )
+    fresh_varied = [(rng.uniform(-10, 10), rng.uniform(-10, 10)) for _ in range(1024)]
+    fresh_tenths = [
+        (rng.randint(-999, 999) / 10, rng.randint(-999, 999) / 10) for _ in range(1024)
+    ]
+    for name, inputs in (
+        ("scalar_fresh_varied", fresh_varied),
+        ("scalar_fresh_tenths", fresh_tenths),
+    ):
+        add(name, fresh_add(inputs), sum(inputs[-1]), m)

@@ -13,9 +13,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from lists import LIST_CASES
-from report import report
-from workloads import workloads
+if __package__:
+    from .lists import LIST_CASES
+    from .report import report
+    from .workloads import workloads
+else:
+    from lists import LIST_CASES
+    from report import report
+    from workloads import workloads
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ("native", "baseline", "measured")
@@ -37,6 +42,11 @@ def revision(ref: str) -> str:
 def select_libraries(
     parser: argparse.ArgumentParser, args: argparse.Namespace
 ) -> list[str]:
+    if args.baseline_column:
+        if not args.lists:
+            parser.error("--baseline-column requires --lists")
+        if args.library and "baseline" not in args.library:
+            parser.error("--baseline-column requires --library baseline")
     if args.lists:
         for library in args.library or ():
             if library not in (*CORE, "column"):
@@ -62,6 +72,12 @@ def select_libraries(
     return libraries
 
 
+def worker_library(library: str, baseline_column: bool) -> str:
+    if library == "baseline":
+        return "column" if baseline_column else "measured"
+    return library
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -69,6 +85,11 @@ def main() -> None:
     )
     parser.add_argument(
         "--baseline", default="origin/main", help="Local Git ref to compare"
+    )
+    parser.add_argument(
+        "--baseline-column",
+        action="store_true",
+        help="Use Quantities from the baseline revision for list operations",
     )
     parser.add_argument("--library", action="append", choices=(*LIBRARIES, "column"))
     parser.add_argument("--lists", action="store_true", help="Time list operations")
@@ -116,6 +137,7 @@ def main() -> None:
         "source_dirty": bool(git("status", "--porcelain", "--", "src/measured")),
         "baseline_ref": args.baseline if baseline else None,
         "baseline": baseline,
+        "baseline_column": args.baseline_column,
         "libraries": libraries,
         "cases": args.case,
         "quick": args.quick,
@@ -142,9 +164,7 @@ def main() -> None:
         for library in libraries:
             print(f"Running {library}", flush=True)
             command = [sys.executable, str(Path(__file__).with_name("runner.py"))]
-            command.extend(
-                ["--library", "measured" if library == "baseline" else library]
-            )
+            command.extend(["--library", worker_library(library, args.baseline_column)])
             if library in sources:
                 command.extend(["--source", str(sources[library])])
             command.extend(["-o", str(output / f"{library}.json"), *flags])

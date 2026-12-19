@@ -19,8 +19,39 @@ FRESH_LIST_CASES = {
     for size in (10, 1000, 100000)
     for operation in ("convert", "add", "sum")
 }
+FRESH_LIST_CASES.update(
+    {
+        "list_add_fresh_1000": ("add", 1000),
+        "list_convert_fresh_1000": ("convert", 1000),
+        "list_sum_fresh_1000": ("sum", 1000),
+        "list_sum_tenths_fresh_1000": ("sum", 1000),
+        "list_sum_recurring_fresh_1000": ("sum", 1000),
+        "list_sum_short_fresh_1000": ("sum", 1000),
+    }
+)
+PROFILE_CASES = {
+    "list_add_integers_1000": ("add", 1000),
+    "list_add_decimals_1000": ("add", 1000),
+    "list_self_add_1000": ("self_add", 1000),
+    "list_add_recurring_1000": ("add", 1000),
+    "list_repeat_long_1000": ("add", 1000),
+    "list_add_cancel_1000": ("add", 1000),
+    "list_add_thousandths_1000": ("add", 1000),
+    "list_add_intermittent_1000": ("add", 1000),
+    "list_add_tail_1000": ("add", 1000),
+    "list_add_dense_1000": ("add", 1000),
+    "list_hetero_add_1000": ("self_add", 1000),
+    "list_hetero_convert_1000": ("convert", 1000),
+    "list_convert_short_1000": ("convert", 1000),
+    "list_convert_dyadic_1000": ("convert", 1000),
+    "list_convert_repeating_1000": ("convert", 1000),
+    "list_convert_scientific_1000": ("convert", 1000),
+    "list_convert_offset_1000": ("convert_offset", 1000),
+    "list_add_offset_1000": ("add_offset", 1000),
+}
 LIST_CASES = (
     DEFAULT_LIST_CASES
+    | PROFILE_CASES
     | FRESH_LIST_CASES
     | {
         f"list_{operation}_varied_{size}": (operation, size)
@@ -30,7 +61,7 @@ LIST_CASES = (
 
 
 def _native(
-    operation: str, values: list[float], others: list[float], fresh: bool
+    operation: str, values: list[Any], others: list[Any], fresh: bool
 ) -> Callable[[], Any]:
     if fresh:
         match operation:
@@ -42,6 +73,12 @@ def _native(
                 return lambda: sum(list(values))
 
     match operation:
+        case "self_add":
+            return lambda: [a + a for a in values]
+        case "convert_offset":
+            return lambda: [(v - 32) * 5 / 9 for v in values]
+        case "add_offset":
+            return lambda: [a + (b - 32) * 5 / 9 for a, b in zip(values, others)]
         case "construct":
             return lambda: list(values)
         case "convert":
@@ -56,7 +93,7 @@ def _native(
 
 
 def _measured(
-    operation: str, values: list[float], others: list[float], fresh: bool
+    operation: str, values: list[Any], others: list[Any], fresh: bool
 ) -> tuple[Callable[[], Any], "Unit"]:
     from measured.si import Kilo, Meter, Second
 
@@ -80,8 +117,21 @@ def _measured(
                 zero = 0.0 * Meter
                 return lambda: sum(lengths(values), zero), Meter
 
+    if operation in ("convert_offset", "add_offset"):
+        from measured.si import Celsius
+        from measured.us import Fahrenheit
+
+        if operation == "convert_offset":
+            temperatures = [v * Fahrenheit for v in values]
+            return lambda: [v.in_unit(Celsius) for v in temperatures], Celsius
+        adjustments = [v * Celsius for v in values]
+        temperatures = [v * Fahrenheit for v in others]
+        return lambda: [a + b for a, b in zip(adjustments, temperatures)], Celsius
+
     distances = [v * Meter for v in values]
     match operation:
+        case "self_add":
+            return lambda: [d + d for d in distances], Meter
         case "convert":
             km = Kilo * Meter
             return lambda: [d.in_unit(km) for d in distances], km
@@ -98,7 +148,7 @@ def _measured(
 
 
 def _column(
-    operation: str, values: list[float], others: list[float], fresh: bool
+    operation: str, values: list[Any], others: list[Any], fresh: bool
 ) -> tuple[Callable[[], Any], "Unit"]:
     from measured.si import Kilo, Meter, Second
 
@@ -115,8 +165,20 @@ def _column(
             case "sum":
                 return lambda: (values * Meter).sum(), Meter
 
+    if operation in ("convert_offset", "add_offset"):
+        from measured.si import Celsius
+        from measured.us import Fahrenheit
+
+        if operation == "convert_offset":
+            temperatures = values * Fahrenheit
+            return lambda: temperatures.in_unit(Celsius), Celsius
+        adjustments, temperatures = values * Celsius, others * Fahrenheit
+        return lambda: adjustments + temperatures, Celsius
+
     distances = values * Meter
     match operation:
+        case "self_add":
+            return lambda: distances + distances, Meter
         case "convert":
             km = Kilo * Meter
             return lambda: distances.in_unit(km), km
@@ -149,9 +211,9 @@ def _expected(operation: str, left: list[int], right: list[int]) -> Iterable[flo
 
 
 class _Inputs(NamedTuple):
-    values: list[float]
-    others: list[float]
-    expected: Iterable[float]
+    values: list[Any]
+    others: list[Any]
+    expected: Iterable[float | Decimal]
     abs_tol: float = 0.0
 
 
@@ -189,10 +251,143 @@ def _varied(operation: str, size: int, rng: Random) -> _Inputs:
     raise ValueError(operation)
 
 
+def _inputs(name: str, operation: str, size: int) -> _Inputs:
+    rng = Random(729)
+    if "_varied_" in name:
+        return _varied(operation, size, rng)
+    if operation in ("convert_offset", "add_offset"):
+        return _temperature_inputs(name, size, rng)
+    if name in PROFILE_CASES:
+        if name.startswith("list_convert_"):
+            return _conversion_inputs(name, size, rng)
+        return _profile(name, size, rng)
+    if operation == "sum" and name in FRESH_LIST_CASES:
+        match name:
+            case "list_sum_tenths_fresh_1000":
+                counts, scale = [rng.randrange(-999, 999) for _ in range(size)], 10
+            case "list_sum_recurring_fresh_1000":
+                counts, scale = [rng.randrange(1, 1000) for _ in range(size)], 7
+            case "list_sum_short_fresh_1000":
+                counts, scale = (
+                    [rng.randrange(-100000, 100000) for _ in range(size)],
+                    1000,
+                )
+            case _:
+                return _tenths(operation, size, rng)
+        return _Inputs(
+            [n / scale for n in counts], [], [sum(counts) / scale], size * ulp(100.0)
+        )
+    return _tenths(operation, size, rng)
+
+
+def _temperature_inputs(name: str, size: int, rng: Random) -> _Inputs:
+    temps = [rng.uniform(-100, 100) for _ in range(size)]
+    celsius = ((t - 32) / 1.8 for t in temps)
+    if name == "list_convert_offset_1000":
+        return _Inputs(temps, [], celsius, 2 * ulp(100.0))
+    extra = [rng.uniform(-100, 100) for _ in range(size)]
+    return _Inputs(
+        extra, temps, (a + b for a, b in zip(extra, celsius)), 4 * ulp(100.0)
+    )
+
+
+def _conversion_inputs(name: str, size: int, rng: Random) -> _Inputs:
+    match name:
+        case "list_convert_short_1000":
+            counts = [rng.randrange(-(10**7), 10**7) for _ in range(size)]
+            return _Inputs([v / 1000 for v in counts], [], (v / 10**6 for v in counts))
+        case "list_convert_dyadic_1000":
+            counts = [rng.randrange(-(10**8), 10**8) for _ in range(size)]
+            return _Inputs(
+                [v / 2**25 for v in counts], [], (v / (2**25 * 1000) for v in counts)
+            )
+        case "list_convert_repeating_1000":
+            fractions = [
+                (rng.randrange(-10000, 10000), rng.randrange(2, 3000))
+                for _ in range(size)
+            ]
+            return _Inputs(
+                [a / b for a, b in fractions],
+                [],
+                (a / (b * 1000) for a, b in fractions),
+            )
+        case "list_convert_scientific_1000":
+            values = [rng.uniform(-1e-10, 1e-10) for _ in range(size)]
+            return _Inputs(values, [], (v * 0.001 for v in values))
+        case _:
+            raise ValueError(name)
+
+
+def _profile(name: str, size: int, rng: Random) -> _Inputs:
+    match name:
+        case "list_add_integers_1000":
+            return _Inputs(
+                list(range(size)),
+                list(range(10, size + 10)),
+                (2 * i + 10 for i in range(size)),
+            )
+        case "list_add_decimals_1000":
+            return _Inputs(
+                [Decimal("1.25")] * size,
+                [Decimal("2.75")] * size,
+                [Decimal("4.00")] * size,
+            )
+        case "list_hetero_add_1000" | "list_hetero_convert_1000":
+            mixed = [0.2, Decimal("3.1"), 2, 1.25] * (size // 4)
+            if name == "list_hetero_add_1000":
+                return _Inputs(mixed, [], [0.4, Decimal("6.2"), 4, 2.5] * (size // 4))
+            return _Inputs(
+                mixed, [], [0.0002, Decimal("0.0031"), 0.002, 0.00125] * (size // 4)
+            )
+        case "list_add_thousandths_1000":
+            first = [rng.randrange(-(10**7), 10**7) for _ in range(size)]
+            second = [rng.randrange(-(10**7), 10**7) for _ in range(size)]
+            return _Inputs(
+                [v / 1000 for v in first],
+                [v / 1000 for v in second],
+                ((a + b) / 1000 for a, b in zip(first, second)),
+                2 * ulp(10000.0),
+            )
+        case "list_add_recurring_1000":
+            thirds = [rng.randrange(1, 1000) for _ in range(size)]
+            sevenths = [rng.randrange(1, 1000) for _ in range(size)]
+            return _Inputs(
+                [v / 3 for v in thirds],
+                [v / 7 for v in sevenths],
+                ((a * 7 + b * 3) / 21 for a, b in zip(thirds, sevenths)),
+            )
+        case "list_add_tail_1000":
+            # The initial 128 readings repeat before the fractions change.
+            return _Inputs(
+                [0.1] * 128 + [1 / 3] * (size - 128),
+                [0.3] * 128 + [1 / 7] * (size - 128),
+                [0.4] * 128 + [10 / 21] * (size - 128),
+            )
+        case "list_add_dense_1000":
+            return _Inputs([0.1] * size, [0.3] * size, [0.4] * size)
+
+    values = [rng.uniform(-100, 100) for _ in range(size)]
+    match name:
+        case "list_self_add_1000":
+            return _Inputs(values, [], (2 * v for v in values))
+        case "list_add_cancel_1000":
+            return _Inputs(values, [-v for v in values], [0.0] * size)
+        case "list_repeat_long_1000":
+            left, right = values[:10] * (size // 10), values[-10:] * (size // 10)
+        case "list_add_intermittent_1000":
+            half = (size - 8) // 2
+            left = [0.1] * 8 + values[:half] * 2
+            right = [0.2] * 8 + values[-half:] * 2
+        case _:
+            raise ValueError(name)
+    return _Inputs(
+        left, right, (fsum(pair) for pair in zip(left, right)), 2 * ulp(100.0)
+    )
+
+
 def list_workload(library: str, name: str) -> Callable[[], object]:
     operation, size = LIST_CASES[name]
-    inputs = _tenths if name in DEFAULT_LIST_CASES else _varied
-    values, others, expected, abs_tol = inputs(operation, size, Random(729))
+    values, others, expected, abs_tol = _inputs(name, operation, size)
     fresh = name in FRESH_LIST_CASES
     if library == "native":
         workload, unit = _native(operation, values, others, fresh), None
@@ -209,6 +404,8 @@ def list_workload(library: str, name: str) -> Callable[[], object]:
             if result.unit != unit:
                 raise ValueError(f"{name}[{i}] returned {result.unit}, expected {unit}")
             result = result.magnitude
+        if isinstance(target, Decimal) and not isinstance(result, Decimal):
+            raise ValueError(f"{library} {name}[{i}] lost the Decimal reading")
         if not isclose(result, target, rel_tol=1e-12, abs_tol=abs_tol):
             raise ValueError(
                 f"{library} {name}[{i}] returned {result}, expected {target}"
