@@ -1,8 +1,10 @@
+from math import ulp
+
 from hypothesis import example, given
 from hypothesis.strategies import integers
 
 from measured import Length
-from measured.si import Hour, Meter, Minute, Second
+from measured.si import Celsius, Hour, Kelvin, Meter, Minute, Second
 from measured.us import Foot, Inch, Mile
 
 
@@ -103,3 +105,15 @@ def test_rounding_does_not_depend_on_operand_order(feet: int) -> None:
     assert converted == distance
     assert not converted < distance
     assert not distance < converted
+
+
+def test_adjacent_celsius_readings_straddle_freezing_in_kelvin() -> None:
+    colder = -ulp(0.0) * Celsius
+    freezing = 273.15 * Kelvin
+    warmer = ulp(0.0) * Celsius
+
+    assert colder.in_unit(Kelvin) == freezing == warmer.in_unit(Kelvin)
+    assert colder < freezing < warmer
+    assert warmer > freezing > colder
+    assert colder != freezing != warmer
+    assert warmer != freezing != colder

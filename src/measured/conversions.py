@@ -183,6 +183,10 @@ def comparable(left: Quantity, right: Quantity) -> tuple[Numeric, Numeric]:
     path = _plan_conversion(left.unit, right.unit)
     transform = _exact(path, left.magnitude, right.magnitude)
     if transform is not None:
+        if type(left.magnitude) is float and type(right.magnitude) is float:
+            x, dx = transform.apply_float(left.magnitude)
+            y, dy = _float_ratio(right.magnitude)
+            return x * dy, y * dx
         a = transform.apply(left.magnitude)
         b = _reading(right.magnitude)
         return a.numerator * b.denominator, b.numerator * a.denominator
