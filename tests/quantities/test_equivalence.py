@@ -160,9 +160,16 @@ def test_decimal_and_float_readings_agree_on_the_same_scale(unit: Unit) -> None:
     assert not rounded < exact
 
 
-def test_long_decimal_reading_keeps_all_its_digits() -> None:
-    # 13566680/109890109 also rounds to this float.
-    assert 0.123456789 * Meter == Decimal("0.123456789") * Meter
+@pytest.mark.parametrize(
+    "reading",
+    [
+        "9.1234567",
+        "10.1234567",
+        "0.123456789",  # 13566680/109890109 also rounds to this float.
+    ],
+)
+def test_decimal_reading_keeps_all_its_digits(reading: str) -> None:
+    assert float(reading) * Meter == Decimal(reading) * Meter
 
 
 # In this range a recurring fraction differs from any eight-place decimal
