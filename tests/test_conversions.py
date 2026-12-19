@@ -1,4 +1,5 @@
 from decimal import Decimal
+from math import copysign
 
 import pytest
 
@@ -85,6 +86,16 @@ def test_unit_always_converts_to_itself() -> None:
     assert converted.unit == Meter
 
 
+@pytest.mark.parametrize(
+    "meters, millimeters",
+    [(0.0009, 0.9), (0.0009000000000000001, 0.9000000000000001)],
+)
+def test_adjacent_meter_readings_convert_to_distinct_millimeters(
+    meters: float, millimeters: float
+) -> None:
+    assert (meters * Meter).in_unit(Milli * Meter).magnitude == millimeters
+
+
 def test_conversion_with_exponents() -> None:
     assert (1 * Foot) ** 2 == (12 * Inch) ** 2
     assert 1 * Foot**2 == 144 * Inch**2
@@ -113,6 +124,40 @@ def test_integer_conversion_keeps_every_digit(n: int) -> None:
 def test_fractional_result_outside_the_range_of_floats() -> None:
     distance = (10**400 * Inch).in_unit(Foot)
     assert distance.magnitude == Decimal(10**400) / 12
+
+
+@pytest.mark.parametrize(
+    "seconds, expected", [(60, 1), (30, 0.5), (60 * 10**400, 10**400)]
+)
+def test_integer_readings_preserve_the_type_of_the_converted_result(
+    seconds: int, expected: int | float
+) -> None:
+    duration = seconds * Second
+    minutes = duration.in_unit(Minute)
+    total = 0 * Minute + duration
+
+    assert minutes.magnitude == total.magnitude == expected
+    assert type(minutes.magnitude) is type(total.magnitude) is type(expected)
+
+
+def test_integer_readings_on_a_decimal_scale_still_produce_decimals() -> None:
+    stride = Length.unit("decimal half meter", "decimal-half-meter")
+    stride.equals(Decimal("0.5") * Meter)
+    distance = 2 * stride
+
+    assert isinstance(distance.in_unit(Meter).magnitude, Decimal)
+    assert isinstance((2 * Meter - distance).magnitude, Decimal)
+
+
+def test_integer_readings_underflow_to_negative_zero() -> None:
+    span = Length.unit("long span", "long-span")
+    span.equals(2**1075 * Meter)
+    distance = -1 * Meter
+    converted = distance.in_unit(span)
+    total = 0 * span + distance
+
+    assert converted.magnitude == total.magnitude == 0.0
+    assert copysign(1, converted.magnitude) == copysign(1, total.magnitude) == -1
 
 
 def test_prefixes_preserve_integers_outside_the_range_of_floats() -> None:

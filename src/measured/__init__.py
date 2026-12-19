@@ -1129,7 +1129,7 @@ class Quantity:
 
     def __init__(self, magnitude: Numeric, unit: Union[Unit, str]):
         self.magnitude = magnitude
-        if isinstance(unit, str):
+        if type(unit) is not Unit and isinstance(unit, str):
             unit = Unit.parse(unit)
         self.unit = unit
 
@@ -1295,9 +1295,14 @@ class Quantity:
             return Quantity(self.magnitude, self.unit * other)
 
         if isinstance(other, Quantity):
-            return Quantity(
-                _mul(self.magnitude, other.magnitude), self.unit * other.unit
-            )
+            x, y = self.magnitude, other.magnitude
+            if (type(x) is int or type(x) is float) and (
+                type(y) is int or type(y) is float
+            ):
+                product = x * y
+            else:
+                product = _mul(x, y)
+            return Quantity(product, self.unit * other.unit)
 
         if isinstance(other, NUMERIC_CLASSES):
             return Quantity(_mul(self.magnitude, other), self.unit)
@@ -1311,9 +1316,18 @@ class Quantity:
             return Quantity(self.magnitude, self.unit / other)
 
         if isinstance(other, Quantity):
-            return Quantity(
-                _div(self.magnitude, other.magnitude), self.unit / other.unit
-            )
+            x, y = self.magnitude, other.magnitude
+            if (type(x) is int or type(x) is float) and (
+                type(y) is int or type(y) is float
+            ):
+                try:
+                    quotient = x / y
+                except OverflowError:
+                    # Converting an integer can overflow even when the quotient fits.
+                    pass
+                else:
+                    return Quantity(quotient, self.unit / other.unit)
+            return Quantity(_div(x, y), self.unit / other.unit)
 
         if isinstance(other, NUMERIC_CLASSES):
             return Quantity(_div(self.magnitude, other), self.unit)

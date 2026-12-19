@@ -54,6 +54,18 @@ def test_division_of_exact_powers_of_two(
     assert (distance / duration).magnitude == ldexp(1, distance_power - duration_power)
 
 
+def test_division_of_two_integers_too_large_for_floats() -> None:
+    distance = 10**400 * Meter
+    duration = 10**399 * Second
+
+    assert (distance / duration).magnitude == 10.0
+
+
+def test_integer_division_overflows_when_the_quotient_is_too_large() -> None:
+    with pytest.raises(OverflowError):
+        _ = (10**400 * Meter) / (1 * Second)
+
+
 @given(exponent=integers(1024, 1535))
 @example(exponent=1024)
 def test_division_when_only_the_quotient_fits_in_a_float(exponent: int) -> None:

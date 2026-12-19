@@ -2,8 +2,7 @@
 
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
-from functools import cache
-from math import hypot, isfinite, isqrt, ulp
+from math import hypot, isfinite, isqrt, lcm, ulp
 from sys import float_info
 from typing import NamedTuple, Union
 
@@ -126,20 +125,26 @@ def _reading(value: Numeric) -> Fraction:
     return Fraction(*_float_ratio(value))
 
 
-# Only the number of places in a built-in float's fixed-point spelling
-# is cached. No readings or user-defined spellings enter this cache.
-@cache
 def _decimal_bounds(places: int) -> tuple[int, int, float, float]:
-    # Round the cube root up for the search and check the exact bound below.
-    limit = 10 ** ((places + 2) // 3)
-    return 10**places, limit, 0.5 / limit, 0.5 * limit
+    power = 10**places
+    # A floating cube root can round down just below an integer.
+    limit = int(power ** (1 / 3))
+    if (limit + 1) ** 3 <= power:
+        limit += 1
+    assert limit**3 <= power < (limit + 1) ** 3
+    return power, limit, 0.5 / limit, 0.5 * limit
+
+
+# Fixed-point spellings have at most 17 significant digits, preceded
+# by at most three fractional zeros before scientific notation starts.
+_FIXED_BOUNDS = tuple(_decimal_bounds(i) for i in range(21))
 
 
 def _float_ratio(value: float) -> tuple[int, int]:
     # A float annotation accepts ints, which lack is_integer() on Python 3.11.
     assert isinstance(value, float)
     # Decimal rendering loses relative precision at the subnormal boundary.
-    if value.is_integer() or abs(value) < float_info.min:
+    if value.is_integer() or (magnitude := abs(value)) < float_info.min:
         return value.as_integer_ratio()
 
     # Only built-in floats guarantee this spelling. Subclasses can
@@ -163,10 +168,21 @@ def _float_ratio(value: float) -> tuple[int, int]:
             if numerator.bit_length() + denominator.bit_length() <= float_info.mant_dig:
                 return numerator, denominator
 
-        power, limit, cutoff, half_limit = _decimal_bounds(places)
+        power, limit, cutoff, half_limit = _FIXED_BOUNDS[places]
+        step = ulp(value)
+        previous = _previous_remainder(magnitude, 1.0, cutoff, half_limit * step)
+        if previous is None:
+            return int(whole + tail), power
+
+        # For a match, q × previous + q′ × remainder = 1. A small
+        # remainder often lets us recover q directly. The reciprocal can
+        # round to a neighbor, so verify both bounds and the reading.
+        q = round(1.0 / previous)
+        p = round(value * q)
+        if p / q == value and q <= limit and 2 * q * q * step <= 1:
+            return p, q
+
         decimal = int(whole + tail), power
-        if not _may_round(abs(value), 1.0, cutoff, half_limit * ulp(value)):
-            return decimal
         numerator, denominator = value.as_integer_ratio()
         # The denominator divides 1/step, so it can certify the bound
         # 2 × limit² ≤ 1/step without calculating the square root.
@@ -190,7 +206,7 @@ def _float_ratio(value: float) -> tuple[int, int]:
         # Use the integer ratio to avoid invoking subclass arithmetic.
         # Scaling the remainders by d gives d × limit × step/2 ≤ limit/2.
         cutoff = denominator // (2 * limit)
-        if not _may_round(numerator, denominator, cutoff, limit // 2):
+        if _previous_remainder(numerator, denominator, cutoff, limit // 2) is None:
             return decimal
 
     # Fractions with denominators at most d differ by at least 1/d².
@@ -202,9 +218,9 @@ def _float_ratio(value: float) -> tuple[int, int]:
     return decimal
 
 
-def _may_round(
+def _previous_remainder(
     previous: float, current: float, cutoff: float, tolerance: float
-) -> bool:
+) -> float | None:
     # Positive float remainders are exact. Both operands are multiples
     # of the smaller operand's spacing, and the remainder is smaller still.
     # In units of the initial denominator, a matching convergent p/q
@@ -214,7 +230,7 @@ def _may_round(
     # By the time we stop, the remainder must be ≤ r ≤ Q × step/2.
     while current > cutoff:
         previous, current = current, previous % current
-    return current <= tolerance
+    return previous if current <= tolerance else None
 
 
 def _last_convergent(n: int, d: int, limit: int) -> tuple[int, int]:
@@ -316,6 +332,8 @@ class _Affine(NamedTuple):
 
 _IDENTITY = _Affine()
 _DECIMAL_SCALE = 10_000.0
+_DECIMAL_DENOMINATOR = int(_DECIMAL_SCALE)
+_FRACTION_SCALE = float(lcm(*range(1, 9)))
 
 
 def _scaled_decimal(value: float) -> float | None:
@@ -330,6 +348,32 @@ def _scaled_decimal(value: float) -> float | None:
     return None
 
 
+def _float_terms(
+    source: float, target: float, p: int, offset: int, q: int
+) -> tuple[int, int, int]:
+    """Express both readings as integer counts in the target unit."""
+    x = _scaled_decimal(source)
+    if x is not None and (y := _scaled_decimal(target)) is not None:
+        return (
+            int(x) * p + _DECIMAL_DENOMINATOR * offset,
+            int(y) * q,
+            _DECIMAL_DENOMINATOR * q,
+        )
+    n, d = _float_ratio(source)
+    m, f = _float_ratio(target)
+    return (n * p + d * offset) * f, m * q * d, d * f * q
+
+
+def _conversion_ratio(value: Numeric) -> tuple[int, int]:
+    if type(value) is float:
+        if (scaled := _scaled_decimal(value)) is not None:
+            return int(scaled), _DECIMAL_DENOMINATOR
+        return _float_ratio(value)
+    if type(value) is int or type(value) is Decimal:
+        return value.as_integer_ratio()
+    return _reading(value).as_integer_ratio()
+
+
 def _add_floats(a: float, b: float) -> float | Decimal:
     """Add finite built-in floats in the same unit."""
     x = _scaled_decimal(a)
@@ -342,6 +386,22 @@ def _add_floats(a: float, b: float) -> float | Decimal:
     # opposites can sum to zero. Their inferred readings cancel too.
     if total == 0.0:
         return 0.0
+
+    # D = 840 covers halves through eighths. Below 2**14 a step is
+    # smaller than 1/D⁴. A different decimal rounding to the same float
+    # needs a denominator larger than D³, so the fraction qualifies.
+    # An integral product hints at a match. Check both by division.
+    scale = _FRACTION_SCALE
+    left_count, right_count = float(a * scale), float(b * scale)
+    if (
+        (left_count.is_integer() or right_count.is_integer())
+        and abs(a) < 2**14
+        and abs(b) < 2**14
+    ):
+        m, n = round(left_count), round(right_count)
+        if m / scale == a and n / scale == b:
+            return (m + n) / scale or 0.0
+
     step = ulp(total)
     left, right = ulp(a), ulp(b)
     # Crossing into a larger spacing requires equal signs. Subtracting

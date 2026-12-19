@@ -2,7 +2,7 @@ import functools
 from collections import defaultdict, deque
 from decimal import Decimal
 from fractions import Fraction
-from math import gcd
+from math import gcd, isfinite, ulp
 from typing import Dict, List, NamedTuple, Tuple
 
 from measured import (
@@ -21,8 +21,9 @@ from measured.arithmetic import (
     _IDENTITY,
     _add_floats,
     _Affine,
+    _conversion_ratio,
     _finite,
-    _float_ratio,
+    _float_terms,
     _reading,
 )
 
@@ -109,6 +110,23 @@ def _clear_cache() -> None:
     _find_path.cache_clear()
 
 
+class _Plan(list[Ratio]):
+    __slots__ = ("affine", "factors")
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path)
+        self.affine: tuple[_Affine, int, int, int] | None = None
+        self.factors: tuple[float, float] | None = None
+        if len(path) == 1 and isinstance(step := path[0], _Affine):
+            # Put scale and offset over one denominator once per unit pair.
+            # Invalidating the path also discards its coefficients.
+            p, q = step.scale.as_integer_ratio()
+            a, b = step.offset.as_integer_ratio()
+            self.affine = step, p * b, a * q, q * b
+            if not a and abs(p) <= 2**53 and q <= 2**53:
+                self.factors = float(p), float(q)
+
+
 class ConversionNotFound(ValueError):
     pass
 
@@ -122,7 +140,23 @@ def convert(quantity: Quantity, other_unit: Unit) -> Quantity:
     return Quantity(_convert_magnitude(quantity.magnitude, path), other_unit)
 
 
-def _convert_magnitude(magnitude: Numeric, path: Path) -> Numeric:
+def _integer_result(transform: _Affine, numerator: int, denominator: int) -> Numeric:
+    if not transform.decimal and numerator % denominator == 0:
+        return numerator // denominator
+    return transform.round_ratio(numerator, denominator)
+
+
+def _convert_magnitude(magnitude: Numeric, path: _Plan) -> Numeric:
+    if path.affine is not None:
+        transform, p, offset, q = path.affine
+        if type(magnitude) is float and isfinite(magnitude):
+            n, d = _conversion_ratio(magnitude)
+            return transform.round_ratio(n * p + d * offset, d * q)
+        if type(magnitude) is int:
+            return _integer_result(transform, magnitude * p + offset, q)
+        if type(magnitude) is Decimal and magnitude.is_finite():
+            n, d = magnitude.as_integer_ratio()
+            return transform.rounded(Fraction(n * p + d * offset, d * q), magnitude)
     for step in path:
         magnitude = step.convert(magnitude)
     return magnitude
@@ -134,17 +168,6 @@ def convert_interval(quantity: Quantity, other_unit: Unit) -> Quantity:
     for step in _plan_conversion(quantity.unit, other_unit):
         magnitude = step.interval().convert(magnitude)
     return Quantity(magnitude, other_unit)
-
-
-def _exact(path: Path, left: Numeric, right: Numeric) -> _Affine | None:
-    if (
-        len(path) == 1
-        and isinstance(path[0], _Affine)
-        and _finite(left)
-        and _finite(right)
-    ):
-        return path[0]
-    return None
 
 
 def combine(left: Quantity, right: Quantity, *, subtract: bool) -> Quantity:
@@ -162,20 +185,35 @@ def combine(left: Quantity, right: Quantity, *, subtract: bool) -> Quantity:
 
 
 def _combine_magnitudes(
-    a: Numeric, b: Numeric, path: Path, same_unit: bool, *, subtract: bool = False
+    a: Numeric, b: Numeric, path: _Plan, same_unit: bool, *, subtract: bool = False
 ) -> Numeric:
-    transform = _exact(path, b, a)
-    if transform is not None:
+    affine = path.affine
+    if affine is not None:
+        transform, p, offset, q = affine
         # A converted operand can round to the other operand, losing the
         # entire difference even when it is representable in the result.
         if type(a) is float and type(b) is float:
-            if transform is _IDENTITY:
-                return _add_floats(a, -b if subtract else b)
-            return transform.combine_ratios(
-                _float_ratio(a), transform.apply_ratio(_float_ratio(b)), subtract
+            if isfinite(a) and isfinite(b):
+                if transform is _IDENTITY:
+                    return _add_floats(a, -b if subtract else b)
+                right, left, denominator = _float_terms(b, a, p, offset, q)
+                return transform.round_ratio(
+                    left - right if subtract else left + right, denominator
+                )
+        elif type(a) is int and type(b) is int:
+            right = b * p + offset
+            return _integer_result(
+                transform, a * q - right if subtract else a * q + right, q
             )
-        x, y = _reading(a), transform.apply(b)
-        return transform.rounded(x - y if subtract else x + y, a, b)
+        elif _finite(b) and _finite(a):
+            x, dx = _conversion_ratio(a)
+            y, dy = _conversion_ratio(b)
+            left, right = x * dy * q, (y * p + dy * offset) * dx
+            numerator = left - right if subtract else left + right
+            denominator = dx * dy * q
+            if type(a) in (int, float) and type(b) in (int, float):
+                return transform.round_ratio(numerator, denominator)
+            return transform.rounded(Fraction(numerator, denominator), a, b)
 
     converted = b if same_unit else _convert_magnitude(b, path)
     return _sub(a, converted) if subtract else _add(a, converted)
@@ -185,26 +223,43 @@ def comparable(left: Quantity, right: Quantity) -> tuple[Numeric, Numeric]:
     """Express both magnitudes on the same scale in either operand order."""
     # Always compare in the earlier unit. Converting a rounded value back
     # through a reciprocal can otherwise make a == b disagree with b == a.
-    if left.unit._order < right.unit._order:
-        second, first = comparable(right, left)
-        return first, second
+    reverse = left.unit._order < right.unit._order
+    if reverse:
+        left, right = right, left
 
-    path = _plan_conversion(left.unit, right.unit)
-    transform = _exact(path, left.magnitude, right.magnitude)
-    if transform is not None:
-        if type(left.magnitude) is float and type(right.magnitude) is float:
-            x, dx = transform.apply_ratio(_float_ratio(left.magnitude))
-            y, dy = _float_ratio(right.magnitude)
-            return x * dy, y * dx
-        a = transform.apply(left.magnitude)
-        b = _reading(right.magnitude)
-        return a.numerator * b.denominator, b.numerator * a.denominator
-
-    return left.in_unit(right.unit).magnitude, right.magnitude
+    a, b = left.magnitude, right.magnitude
+    plan = _plan_conversion(left.unit, right.unit)
+    affine = plan.affine
+    if affine is not None:
+        _, p, offset, q = affine
+        if type(a) is float and type(b) is float:
+            if isfinite(a) and isfinite(b):
+                if plan.factors is not None:
+                    first, second = plan.factors
+                    ax, by = a * first, b * second
+                    # Normal readings have relative error at most 2**-53.
+                    # Subnormals are exact. With exact factors, scaling and
+                    # rounding cost less than two steps per product. Allow
+                    # twice that for subtraction. Overflow gives an infinite
+                    # bound. Only the exact path can establish equality.
+                    if ax != by and abs(ax - by) > 4.0 * (ulp(ax) + ulp(by)):
+                        return (by, ax) if reverse else (ax, by)
+                x, y, _ = _float_terms(a, b, p, offset, q)
+                return (y, x) if reverse else (x, y)
+        elif _finite(a) and _finite(b):
+            if type(a) is int and type(b) is int:
+                x, y = a * p + offset, b * q
+            else:
+                n, d = _conversion_ratio(a)
+                m, f = _conversion_ratio(b)
+                x, y = (n * p + d * offset) * f, m * q * d
+            return (y, x) if reverse else (x, y)
+    converted = left.in_unit(right.unit).magnitude
+    return (b, converted) if reverse else (converted, b)
 
 
 @functools.lru_cache(maxsize=None)
-def _plan_conversion(start: Unit, end: Unit) -> Path:
+def _plan_conversion(start: Unit, end: Unit) -> _Plan:
     if start.dimension is not end.dimension:
         raise ConversionNotFound(
             f"No conversion from {start} ({start.dimension}) to {end} ({end.dimension})"
@@ -215,13 +270,14 @@ def _plan_conversion(start: Unit, end: Unit) -> Path:
     path = _find_path(source, target) or _factor_path(source, target)
     # Offsets are expressed in unprefixed units. Scale the source reading
     # before applying them, and the target reading afterwards.
-    return _combine_ratios(
+    path = _combine_ratios(
         [
             _ratio(*start.prefix._ratio()),
             *path,
             _ratio(*end.prefix._ratio()).interval(-1),
         ]
     )
+    return _Plan(path)
 
 
 def _factor_path(start: Unit, end: Unit) -> Path:

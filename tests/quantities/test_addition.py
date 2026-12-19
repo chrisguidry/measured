@@ -11,7 +11,7 @@ from hypothesis.strategies import floats, integers
 
 from measured import Quantity, Unit, conversions
 from measured.hypothesis import base_units
-from measured.si import Celsius, Hertz, Meter, Milli, Minute, Second
+from measured.si import Celsius, Hertz, Kilo, Meter, Milli, Minute, Second
 from measured.us import Fahrenheit, Foot, Inch
 
 
@@ -215,6 +215,18 @@ def test_cancelling_large_lengths_retains_the_last_millimeter(n: int) -> None:
     assert (longer - shorter).magnitude == 0.001
     assert (shorter - longer).magnitude == -1
     assert (longer + -shorter).magnitude == 0.001
+
+
+def test_float_and_integer_lengths_cancel_before_rounding() -> None:
+    longer = (10**20 + 1) * Meter
+    shorter = 1e17 * (Kilo * Meter)
+
+    difference = longer - shorter
+
+    assert type(difference.magnitude) is float
+    assert difference.magnitude == 1.0
+    assert (shorter - longer).magnitude == -0.001
+    assert (longer + -shorter).magnitude == 1.0
 
 
 @given(seconds=integers(-1_000_000, 1_000_000), minutes=integers(-1_000_000, 1_000_000))
