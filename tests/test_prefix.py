@@ -212,3 +212,18 @@ def test_prefix_scaling_matches_conversion_without_intermediate_rounding(
     value = magnitude * (Micro * Meter)
     assert value.unprefixed().magnitude == 5 / 1_000_000
     assert (magnitude * Micro * Meter).magnitude == value.in_unit(Meter).magnitude
+
+
+def test_registering_just_a_symbol_for_an_anonymous_prefix() -> None:
+    prefix = Prefix(17, 2)
+    assert Prefix(17, 2, symbol="seventeen-squared") is prefix
+    assert Prefix.resolve_symbol("seventeen-squared") is prefix
+    assert prefix.name is None
+
+
+def test_the_first_explicit_prefix_name_is_preserved() -> None:
+    prefix = Prefix(17, 3)
+    assert Prefix(17, 3, name="seventeen cubed") is prefix
+    assert Prefix(17, 3, name="another name", symbol="another-symbol") is prefix
+    assert prefix.name == "seventeen cubed"
+    assert prefix.symbol is None

@@ -81,6 +81,7 @@ class Prefix(Frozen):
     _by_symbol: ClassVar[Dict[str, "Prefix"]] = {}
 
     _labels: ClassVar[dict["Prefix", tuple[str | None, str | None]]] = {}
+    _declared: ClassVar[set["Prefix"]] = set()
 
     __slots__ = ("_powers", "base", "exponent")
 
@@ -103,7 +104,13 @@ class Prefix(Frozen):
         symbol: Optional[str] = None,
     ) -> "Prefix":
         powers = ((base, exponent),) if exponent else ()
-        return cls._from_powers(powers, name, symbol, defining=True)
+        prefix = cls._from_powers(powers)
+        # A pickle may supply older labels before a unit system is imported.
+        # The first explicit definition takes precedence.
+        if (name is not None or symbol is not None) and prefix not in cls._declared:
+            prefix._register(name, symbol)
+            cls._declared.add(prefix)
+        return prefix
 
     @classmethod
     def _from_powers(
@@ -111,12 +118,10 @@ class Prefix(Frozen):
         powers: Powers,
         name: Optional[str] = None,
         symbol: Optional[str] = None,
-        *,
-        defining: bool = False,
     ) -> "Prefix":
         if powers in cls._known:
             known = cls._known[powers]
-            if not defining and (name or symbol) and known not in cls._labels:
+            if (name or symbol) and known not in cls._labels:
                 known._register(name, symbol)
             return known
 
@@ -132,22 +137,23 @@ class Prefix(Frozen):
         object.__setattr__(self, "_powers", powers)
         object.__setattr__(self, "base", base)
         object.__setattr__(self, "exponent", exponent)
-        self._register(name, symbol, defining=defining)
+        self._register(name, symbol)
         cls._known[powers] = self
         return self
 
-    def _register(
-        self, name: str | None, symbol: str | None, *, defining: bool = False
-    ) -> None:
-        # Definitions can share a symbol (Deca and Deci both use d).
-        # Loading a pickle must never redirect the current symbol lookup.
-        if not defining:
-            if name and name in self._by_name:
-                raise ValueError(f"A prefix named {name} is already defined")
-            if symbol and symbol in self._by_symbol:
-                raise ValueError(f"A prefix with symbol {symbol} is already defined")
-        if name is not None or symbol is not None:
-            self._labels[self] = name, symbol
+    def _register(self, name: str | None, symbol: str | None) -> None:
+        if name is None and symbol is None:
+            return
+        if name and self._by_name.get(name, self) is not self:
+            raise ValueError(f"A prefix named {name} is already defined")
+        if symbol and self._by_symbol.get(symbol, self) is not self:
+            raise ValueError(f"A prefix with symbol {symbol} is already defined")
+
+        if self.name:
+            del self._by_name[self.name]
+        if self.symbol:
+            del self._by_symbol[self.symbol]
+        self._labels[self] = name, symbol
         if name:
             self._by_name[name] = self
         if symbol:
