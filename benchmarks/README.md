@@ -61,9 +61,11 @@ starting point, so a cache that grows with the number of readings fails.
 ## Measure float interpretation
 
 Run `python -m benchmarks.readings --baseline a082e64` from the repository
-root. Choose a trusted Git revision that defines `_float_ratio`. The runner
-executes both copies of `src/measured/arithmetic.py` directly and checks
-that every input produces the same rational value before timing either one.
+root. Choose a trusted Git revision that defines `_float_ratio`. The
+runner looks for `src/measured/float_readings.py` in each version and
+falls back to `src/measured/arithmetic.py` for older versions. It executes
+the files directly and checks that every input produces the same rational
+value before timing either version.
 
 Each row shows median nanoseconds per reading and the median speedup
 across alternating pairs. Above 1× means the checkout is faster. The

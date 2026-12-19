@@ -1,6 +1,12 @@
 import pytest
 
-from benchmarks.readings import check_ratio, readings
+from benchmarks.readings import check_ratio, load, readings
+
+
+def test_checkout_interprets_readings_without_a_package_context() -> None:
+    interpret = load()
+
+    check_ratio(1 / 7, (1, 7), interpret(1 / 7))
 
 
 def test_readings_are_reproducible_with_a_second_uniform_sample() -> None:
