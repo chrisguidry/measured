@@ -9,10 +9,21 @@ from functools import lru_cache, reduce
 from itertools import starmap
 from math import isfinite
 from operator import truediv
+from sys import float_info
 from typing import TypeGuard, overload
 
 from measured import NUMERIC_CLASSES, Numeric, Quantity, Unit
-from measured.arithmetic import _add, _Affine, _decimal, _div, _float_ratio
+from measured.arithmetic import (
+    _DECIMAL_SCALE,
+    _IDENTITY,
+    _add,
+    _add_floats,
+    _Affine,
+    _decimal,
+    _div,
+    _float_ratio,
+    _scaled_decimal,
+)
 from measured.conversions import (
     _combine_magnitudes,
     _convert_magnitude,
@@ -100,8 +111,7 @@ class Quantities(_ColumnCache, Sequence[Quantity]):
         if len(path) == 1 and isinstance(path[0], _Affine):
             scale = path[0]
             if not scale.decimal and (readings := self._floats()):
-                ratios = _ratios(readings.values, scale)
-                return Quantities(starmap(scale.round_ratio, ratios), other)
+                return Quantities(_converted_floats(readings.values, scale), other)
             if not _repeated(self.magnitudes):
                 return Quantities(map(scale.convert, self.magnitudes), other)
             if scale.decimal:
@@ -135,11 +145,15 @@ class Quantities(_ColumnCache, Sequence[Quantity]):
             path = _plan_conversion(other.unit, self.unit)
             if len(path) == 1 and isinstance(path[0], _Affine) and not path[0].decimal:
                 scale = path[0]
-                if left is right:
-                    return Quantities(
-                        (scale.combine_ratios(r, r) for r in _ratios(left.values)),
-                        self.unit,
-                    )
+                if scale is _IDENTITY:
+                    if left is right:
+                        return Quantities(map(_double, left.values), self.unit)
+                    if not (
+                        _cache_addends(left.values) or _cache_addends(right.values)
+                    ):
+                        return Quantities(
+                            map(_add_floats, left.values, right.values), self.unit
+                        )
                 totals = map(
                     scale.combine_ratios,
                     _ratios(left.values),
@@ -177,9 +191,6 @@ class Quantities(_ColumnCache, Sequence[Quantity]):
         return Quantity(reduce(_adder(self.unit, self), values, 0), self.unit)
 
 
-_IDENTITY = _Affine()
-
-
 @dataclass(slots=True)
 class _FloatReadings:
     values: tuple[float, ...]
@@ -193,14 +204,61 @@ def _all_floats(values: tuple[Numeric, ...]) -> TypeGuard[tuple[float, ...]]:
     return bool(values)
 
 
+def _converted_floats(values: tuple[float, ...], scale: _Affine) -> Iterable[Numeric]:
+    p, q = scale.scale.as_integer_ratio()
+    # Division by an integer cannot overflow. Fold the decimal scale into
+    # the divisor only when that product is exactly representable.
+    if (
+        p == 1
+        and not scale.offset
+        and q <= 2**53 // int(_DECIMAL_SCALE)
+        and _scaled_decimal(values[0]) is not None
+    ):
+        divisor = q * _DECIMAL_SCALE
+
+        def convert(value: float) -> Numeric:
+            if (scaled := _scaled_decimal(value)) is not None:
+                return scaled / divisor or 0.0
+            return scale.convert(value)
+
+        if _repeated(values):
+            return map(lru_cache(_CACHE_SIZE)(convert), values)
+        return map(convert, values)
+    return starmap(scale.round_ratio, _ratios(values, scale))
+
+
+def _double(value: float) -> float | Decimal:
+    # Above the smallest normal, doubling scales both neighboring gaps
+    # by two. At that boundary the gap below stays the same.
+    total = value + value
+    if isfinite(total) and abs(value) > float_info.min:
+        return total
+    return _add_floats(value, value)
+
+
+_SAMPLE_SIZE = 128
+
+
+def _cache_addends(values: tuple[float, ...]) -> bool:
+    if not _repeated(values):
+        return False
+    # An initial run of short decimals can hide recurring fractions later
+    # in the column. Sample across the column before skipping the cache.
+    stride = (len(values) + _SAMPLE_SIZE - 1) // _SAMPLE_SIZE
+    sample = values[::stride]
+    return 2 * len(set(sample)) < len(sample) or any(
+        _scaled_decimal(value) is None for value in sample
+    )
+
+
 def _ratios(
     values: tuple[float, ...], scale: _Affine = _IDENTITY
 ) -> Iterable[tuple[int, int]]:
     if _repeated(values):
-        read = _float_ratio if scale == _IDENTITY else scale.apply_float
+        read = _float_ratio if scale is _IDENTITY else scale.apply_float
         return map(lru_cache(_CACHE_SIZE)(read), values)
     ratios = map(_float_ratio, values)
-    if scale == _IDENTITY:
+    if scale is _IDENTITY:
         return ratios
     p, q = scale.scale.as_integer_ratio()
     if scale.offset:
@@ -224,7 +282,7 @@ def _cacheable(value: Numeric) -> TypeGuard[float]:
 def _repeated(values: tuple[Numeric, ...]) -> bool:
     # A short sample avoids building a cache for continuously varying readings.
     seen: set[Numeric] = set()
-    for value in values[:128]:
+    for value in values[:_SAMPLE_SIZE]:
         if not _cacheable(value):
             return False
         if value in seen:

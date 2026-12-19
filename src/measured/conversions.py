@@ -17,7 +17,14 @@ from measured import (
     _mul,
     _sub,
 )
-from measured.arithmetic import _Affine, _finite, _float_ratio, _reading
+from measured.arithmetic import (
+    _IDENTITY,
+    _add_floats,
+    _Affine,
+    _finite,
+    _float_ratio,
+    _reading,
+)
 
 
 class _Scale(NamedTuple):
@@ -162,6 +169,8 @@ def _combine_magnitudes(
         # A converted operand can round to the other operand, losing the
         # entire difference even when it is representable in the result.
         if type(a) is float and type(b) is float:
+            if transform is _IDENTITY:
+                return _add_floats(a, -b if subtract else b)
             return transform.combine_ratios(
                 _float_ratio(a), transform.apply_ratio(_float_ratio(b)), subtract
             )
@@ -326,18 +335,18 @@ def _combine_ratios(path: Path) -> Path:
     # Combine rational steps before applying them to a reading. An
     # approximate definition still requires floating-point arithmetic.
     combined: Path = []
-    exact = _Affine()
+    exact = _IDENTITY
     for step in path:
         if isinstance(step, _Affine):
             exact = exact.then(step)
         else:
-            if exact != _Affine():
+            if exact != _IDENTITY:
                 combined.append(exact)
-                exact = _Affine()
+                exact = _IDENTITY
             combined.append(step)
-    if exact != _Affine() or not combined:
+    if exact != _IDENTITY:
         combined.append(exact)
-    return combined
+    return combined or [_IDENTITY]
 
 
 def _complexity(unit: Unit) -> tuple[int, bool]:

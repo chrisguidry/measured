@@ -314,6 +314,54 @@ class _Affine(NamedTuple):
             return _decimal(result)
 
 
+_IDENTITY = _Affine()
+_DECIMAL_SCALE = 10_000.0
+
+
+def _scaled_decimal(value: float) -> float | None:
+    """Return the integer count of ten-thousandths for a finite built-in float."""
+    scaled = float(value * _DECIMAL_SCALE)
+    # Below 2**26 a step is at most 2**-27. If m/10,000 rounds to this
+    # value, its shortest decimal needs at most four places. A distinct
+    # fraction p/q with 2q² ≤ 1/step differs by at least 1/(10,000q),
+    # more than a step. Multiplication alone can round a neighbor to m.
+    if scaled.is_integer() and abs(value) < 2**26 and scaled / _DECIMAL_SCALE == value:
+        return scaled
+    return None
+
+
+def _add_floats(a: float, b: float) -> float | Decimal:
+    """Add finite built-in floats in the same unit."""
+    x = _scaled_decimal(a)
+    if x is not None and (y := _scaled_decimal(b)) is not None:
+        # The sum fits in 53 bits. Exact cancellation yields positive zero.
+        return (x + y) / _DECIMAL_SCALE or 0.0
+
+    total = a + b
+    # Every float is a multiple of the smallest subnormal, so only
+    # opposites can sum to zero. Their inferred readings cancel too.
+    if total == 0.0:
+        return 0.0
+    step = ulp(total)
+    left, right = ulp(a), ulp(b)
+    # Crossing into a larger spacing requires equal signs. Subtracting
+    # the larger operand is then exact by Sterbenz's lemma, so checking
+    # both differences proves that the binary sum needed no rounding.
+    # Exclude powers of two, whose smaller neighbor is closer. The two
+    # half-step errors then fit inside the result's rounding interval,
+    # including a possible tie only when it rounds to the even result.
+    if (
+        left < step
+        and right < step
+        and total - a == b
+        and total - b == a
+        and abs(total) > 2**52 * step
+        and (left != right or total + step / 2 == total)
+    ):
+        return total
+    return _IDENTITY.combine_ratios(_float_ratio(a), _float_ratio(b))
+
+
 def _hypot(left: Numeric, right: Numeric) -> Numeric:
     if not left or not right:
         return abs(left or right)

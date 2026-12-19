@@ -4,11 +4,12 @@ from dataclasses import asdict
 from decimal import Decimal, Inexact, localcontext
 from math import inf, nan
 from operator import add, truediv
+from sys import float_info
 from typing import Any, assert_type
 
 import pytest
 from hypothesis import example, given
-from hypothesis.strategies import decimals, integers, lists, one_of, tuples
+from hypothesis.strategies import decimals, floats, integers, lists, one_of, tuples
 
 from measured import Length, Numeric, Prefix, Quantities, Quantity, Unit, conversions
 from measured.conversions import ConversionNotFound
@@ -83,6 +84,7 @@ def assert_readings(column: Quantities, unit: Unit, expected: list[Quantity]) ->
     "source, target", [(Meter, Kilo * Meter), (Fahrenheit, Celsius), (Degree, Radian)]
 )
 @given(values=lists(readings))
+@example(values=[0.1, 0.1, 1 / 3, -0.0, -5e-324])
 def test_convert(values: list[Numeric], source: Unit, target: Unit) -> None:
     converted = (values * source).in_unit(target)
 
@@ -95,12 +97,36 @@ def test_convert(values: list[Numeric], source: Unit, target: Unit) -> None:
 )
 @given(pairs=lists(tuples(readings, readings)))
 @example(pairs=[(0.1, 0.2)])
+@example(pairs=[(1 / 3, 0.2), (1 / 3, 0.3)])
 @example(pairs=[(2**55, 1 - 1000 * 2**55)])
 def test_add(pairs: list[tuple[Numeric, Numeric]], left: Unit, right: Unit) -> None:
     a = [x for x, _ in pairs] * left
     b = [y for _, y in pairs] * right
 
     assert_readings(a + b, left, [x * left + y * right for x, y in pairs])
+
+
+tenths_of_millimeters = integers(-(2**26) * 10_000, 2**26 * 10_000)
+
+
+@given(pairs=lists(tuples(tenths_of_millimeters, tenths_of_millimeters)))
+@example(pairs=[(1000, 2000), (1000, -1000), (1, 3)])
+def test_columns_round_after_scaling_or_adding(pairs: list[tuple[int, int]]) -> None:
+    left = [x / 10_000 for x, _ in pairs] * Meter
+    right = [y / 10_000 for _, y in pairs] * Meter
+
+    assert left.in_unit(Kilo * Meter).magnitudes == tuple(
+        x / 10_000_000 for x, _ in pairs
+    )
+    assert (left + right).magnitudes == tuple((x + y) / 10_000 for x, y in pairs)
+
+
+@given(values=lists(floats(allow_nan=False, allow_infinity=False)))
+@example(values=[-0.0, 5e-324, float_info.min, 1 / 3, 0.1, 1e308])
+def test_adding_a_column_to_itself(values: list[float]) -> None:
+    column = values * Meter
+
+    assert_readings(column + column, Meter, [x * Meter + x * Meter for x in values])
 
 
 @given(trips=lists(tuples(readings, integers(1, 1000))))
