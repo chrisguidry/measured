@@ -1,7 +1,8 @@
-from decimal import Decimal, localcontext
+from decimal import Decimal, DivisionByZero, FloatOperation, localcontext
 from fractions import Fraction
 from math import ldexp
 
+import pytest
 from hypothesis import example, given
 from hypothesis.strategies import decimals, integers
 
@@ -89,6 +90,37 @@ def test_decimal_scaling_uses_the_reading_of_the_float_factor() -> None:
     assert (length * (1 / 3)).magnitude == Decimal(1)
     assert (length / 0.1).magnitude == Decimal(30)
     assert (length / (1 / 3)).magnitude == Decimal(9)
+
+
+def test_dividing_by_negative_float_zero_uses_decimal_signals() -> None:
+    with localcontext() as context:
+        context.traps[DivisionByZero] = False
+        context.clear_flags()
+        quotient = (Decimal(1) * Meter) / -0.0
+
+        assert quotient.magnitude == Decimal("-Infinity")
+        assert context.flags[DivisionByZero]
+        assert context.flags[FloatOperation]
+
+
+def test_finite_float_scaling_avoids_implicit_decimal_conversion() -> None:
+    length = 0.1 * Meter
+    with localcontext() as context:
+        context.traps[FloatOperation] = True
+
+        assert (length * Decimal(2)).magnitude == Decimal("0.2")
+        assert (length / Decimal(2)).magnitude == Decimal("0.05")
+
+
+def test_infinite_decimal_scaling_respects_the_float_trap() -> None:
+    length = 0.1 * Meter
+    with localcontext() as context:
+        context.traps[FloatOperation] = True
+
+        with pytest.raises(FloatOperation):
+            _ = length * Decimal("Infinity")
+        with pytest.raises(FloatOperation):
+            _ = length / Decimal("Infinity")
 
 
 @given(

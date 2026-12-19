@@ -11,11 +11,9 @@ Numeric = Union[int, float, Decimal]
 
 
 def _mixed_readings(left: Numeric, right: Numeric) -> bool:
+    """Given a Decimal operand, does the other supply a float for exact arithmetic?"""
     return (
-        (
-            (isinstance(left, Decimal) and isinstance(right, float))
-            or (isinstance(left, float) and isinstance(right, Decimal))
-        )
+        (isinstance(left, float) or isinstance(right, float))
         and _finite(left)
         and _finite(right)
     )
@@ -38,17 +36,17 @@ def _sub(left: Numeric, right: Numeric) -> Numeric:
 
 
 def _mul(left: Numeric, right: Numeric) -> Numeric:
-    if _mixed_readings(left, right):
-        return _decimal(_reading(left) * _reading(right))
     if isinstance(left, Decimal) or isinstance(right, Decimal):
+        if _mixed_readings(left, right):
+            return _decimal(_reading(left) * _reading(right))
         return Decimal(left) * Decimal(right)
     return left * right
 
 
 def _div(left: Numeric, right: Numeric) -> Numeric:
-    if right and _mixed_readings(left, right):
-        return _decimal(_reading(left) / _reading(right))
     if isinstance(left, Decimal) or isinstance(right, Decimal):
+        if right and _mixed_readings(left, right):
+            return _decimal(_reading(left) / _reading(right))
         return Decimal(left) / Decimal(right)
     try:
         return left / right
