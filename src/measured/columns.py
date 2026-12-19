@@ -200,7 +200,15 @@ def _ratios(
         read = _float_ratio if scale == _IDENTITY else scale.apply_float
         return map(lru_cache(_CACHE_SIZE)(read), values)
     ratios = map(_float_ratio, values)
-    return ratios if scale == _IDENTITY else map(scale.apply_ratio, ratios)
+    if scale == _IDENTITY:
+        return ratios
+    p, q = scale.scale.as_integer_ratio()
+    if scale.offset:
+        # Put the scale and offset over one denominator for the whole column.
+        a, b = scale.offset.as_integer_ratio()
+        p, a, q = p * b, a * q, q * b
+        return ((n * p + d * a, d * q) for n, d in ratios)
+    return ((n * p, d * q) for n, d in ratios)
 
 
 # Bound each operation's cache in case only the sample repeats.
