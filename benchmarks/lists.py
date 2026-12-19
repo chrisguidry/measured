@@ -7,22 +7,40 @@ from random import Random
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
-    from measured import Unit
+    from measured import Quantity, Unit
 
 DEFAULT_LIST_CASES = {
     f"list_{operation}_{size}": (operation, size)
     for size in (10, 1000, 100000)
     for operation in ("construct", "convert", "add", "divide", "sum")
 }
-LIST_CASES = DEFAULT_LIST_CASES | {
-    f"list_{operation}_varied_{size}": (operation, size)
-    for operation, size in DEFAULT_LIST_CASES.values()
+FRESH_LIST_CASES = {
+    f"list_{operation}_varied_fresh_{size}": (operation, size)
+    for size in (10, 1000, 100000)
+    for operation in ("convert", "add", "sum")
 }
+LIST_CASES = (
+    DEFAULT_LIST_CASES
+    | FRESH_LIST_CASES
+    | {
+        f"list_{operation}_varied_{size}": (operation, size)
+        for operation, size in DEFAULT_LIST_CASES.values()
+    }
+)
 
 
 def _native(
-    operation: str, values: list[float], others: list[float]
+    operation: str, values: list[float], others: list[float], fresh: bool
 ) -> Callable[[], Any]:
+    if fresh:
+        match operation:
+            case "convert":
+                return lambda: [v / 1000 for v in list(values)]
+            case "add":
+                return lambda: [a + b for a, b in zip(list(values), list(others))]
+            case "sum":
+                return lambda: sum(list(values))
+
     match operation:
         case "construct":
             return lambda: list(values)
@@ -38,12 +56,29 @@ def _native(
 
 
 def _measured(
-    operation: str, values: list[float], others: list[float]
+    operation: str, values: list[float], others: list[float], fresh: bool
 ) -> tuple[Callable[[], Any], "Unit"]:
     from measured.si import Kilo, Meter, Second
 
     if operation == "construct":
         return lambda: [v * Meter for v in values], Meter
+
+    if fresh:
+
+        def lengths(readings: list[float]) -> list["Quantity"]:
+            return [v * Meter for v in readings]
+
+        match operation:
+            case "convert":
+                km = Kilo * Meter
+                return lambda: [d.in_unit(km) for d in lengths(values)], km
+            case "add":
+                return lambda: [
+                    a + b for a, b in zip(lengths(values), lengths(others))
+                ], Meter
+            case "sum":
+                zero = 0.0 * Meter
+                return lambda: sum(lengths(values), zero), Meter
 
     distances = [v * Meter for v in values]
     match operation:
@@ -63,12 +98,22 @@ def _measured(
 
 
 def _column(
-    operation: str, values: list[float], others: list[float]
+    operation: str, values: list[float], others: list[float], fresh: bool
 ) -> tuple[Callable[[], Any], "Unit"]:
     from measured.si import Kilo, Meter, Second
 
     if operation == "construct":
         return lambda: values * Meter, Meter
+
+    if fresh:
+        match operation:
+            case "convert":
+                km = Kilo * Meter
+                return lambda: (values * Meter).in_unit(km), km
+            case "add":
+                return lambda: values * Meter + others * Meter, Meter
+            case "sum":
+                return lambda: (values * Meter).sum(), Meter
 
     distances = values * Meter
     match operation:
@@ -148,12 +193,13 @@ def list_workload(library: str, name: str) -> Callable[[], object]:
     operation, size = LIST_CASES[name]
     inputs = _tenths if name in DEFAULT_LIST_CASES else _varied
     values, others, expected, abs_tol = inputs(operation, size, Random(729))
+    fresh = name in FRESH_LIST_CASES
     if library == "native":
-        workload, unit = _native(operation, values, others), None
+        workload, unit = _native(operation, values, others, fresh), None
     elif library == "measured":
-        workload, unit = _measured(operation, values, others)
+        workload, unit = _measured(operation, values, others, fresh)
     elif library == "column":
-        workload, unit = _column(operation, values, others)
+        workload, unit = _column(operation, values, others, fresh)
     else:
         raise ValueError(f"{library} does not support list workloads")
 

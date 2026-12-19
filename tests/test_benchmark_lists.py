@@ -32,6 +32,13 @@ def test_varied_readings_are_distinct_and_signed(size: int) -> None:
         ("construct_varied", Meter, 40.248687543940235, -4.93680060904083),
         ("convert_varied", Kilo * Meter, 0.04024868754394024, -0.00493680060904083),
         ("add_varied", Meter, 60.36103532559761, 75.52520058984848),
+        ("add_varied_fresh", Meter, 60.36103532559761, 75.52520058984848),
+        (
+            "convert_varied_fresh",
+            Kilo * Meter,
+            0.04024868754394024,
+            -0.00493680060904083,
+        ),
         ("divide_varied", Meter / Second, 0.6697385633713955, -0.054706986996972656),
     ],
 )
@@ -56,7 +63,11 @@ def test_list_operations_preserve_order_and_units(
 @pytest.mark.parametrize("library", ["measured", "column"])
 @pytest.mark.parametrize(
     "name, expected",
-    [("list_sum_10", 591.3), ("list_sum_varied_10", 22.59049759769831)],
+    [
+        ("list_sum_10", 591.3),
+        ("list_sum_varied_10", 22.59049759769831),
+        ("list_sum_varied_fresh_10", 22.59049759769831),
+    ],
 )
 def test_list_sum_preserves_meters(library: str, name: str, expected: float) -> None:
     native = list_workload("native", name)()
@@ -66,3 +77,22 @@ def test_list_sum_preserves_meters(library: str, name: str, expected: float) -> 
     assert isinstance(measured, Quantity)
     assert measured.magnitude == pytest.approx(expected)
     assert measured.unit == Meter
+
+
+def test_fresh_add_rebuilds_both_input_columns(monkeypatch: pytest.MonkeyPatch) -> None:
+    pairs: list[tuple[Quantities, Quantities]] = []
+    add = Quantities.__add__
+
+    def record(left: Quantities, right: Quantities) -> Quantities:
+        pairs.append((left, right))
+        return add(left, right)
+
+    workload = list_workload("column", "list_add_varied_fresh_10")
+    monkeypatch.setattr(Quantities, "__add__", record)
+    workload()
+    workload()
+
+    first, second = pairs
+    assert first == second
+    assert first[0] is not second[0]
+    assert first[1] is not second[1]
