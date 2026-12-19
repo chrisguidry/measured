@@ -10,7 +10,8 @@ from typing import Any
 
 from benchmarks.throughput import PAIRS, ROOT, git
 
-SOURCE = "src/measured/arithmetic.py"
+SOURCE = "src/measured/float_readings.py"
+LEGACY_SOURCE = "src/measured/arithmetic.py"
 SIZE = 4096
 Ratio = tuple[int, int]
 Interpret = Callable[[float], Ratio]
@@ -32,15 +33,19 @@ def readings(size: int) -> dict[str, list[float]]:
 
 
 def load(revision: str | None = None) -> Interpret:
-    # Both copies must use their own arithmetic helpers, even when the
-    # interpreter already has a different checkout of measured installed.
+    # Locate the self-contained module independently in each revision.
+    # Importing measured would bind both copies to the same helpers.
     if revision is None:
-        filename = str(ROOT / SOURCE)
-        source = (ROOT / SOURCE).read_bytes()
+        path = ROOT / SOURCE
+        if not path.is_file():
+            path = ROOT / LEGACY_SOURCE
+        filename = str(path)
+        source = path.read_bytes()
     else:
-        filename = f"{revision}:{SOURCE}"
+        found = git("ls-tree", "-r", "--end-of-options", revision, "--", SOURCE)
+        filename = f"{revision}:{SOURCE if found else LEGACY_SOURCE}"
         source = git("show", "--end-of-options", filename)
-    namespace: dict[str, Any] = {"__name__": "arithmetic"}
+    namespace: dict[str, Any] = {"__name__": "float_readings"}
     exec(compile(source, filename, "exec"), namespace)
     return namespace["_float_ratio"]
 
