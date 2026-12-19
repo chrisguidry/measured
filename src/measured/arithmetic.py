@@ -129,6 +129,10 @@ def _float_ratio(value: float) -> tuple[int, int]:
         whole, _, tail = text.partition(".")
         places = len(tail)
         decimal = int(whole + tail), 10**places
+        # For d = 10**places, d² × ulp(value) < 10**(len(whole) + 2*places) / 2**52.
+        # Below one, d < sqrt(steps), so d × limit < steps without computing either.
+        if len(whole) + 2 * places <= float_info.dig:
+            return decimal
     else:
         reading = Decimal(text)
         decimal = reading.as_integer_ratio()
