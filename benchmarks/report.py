@@ -36,8 +36,9 @@ def report(output: Path) -> None:
                 "vs_baseline",
             ]
         )
+        width = max(16, max(map(len, timings), default=0))
         print(
-            f"{'case':16} {'library':9} {'ns/op':>11} {'ops/s':>12} "
+            f"{'case':{width}} {'library':9} {'ns/op':>11} {'ops/s':>12} "
             f"{'SD (ns)':>10} {'extra (ns)':>11} {'vs native':>10} {'vs baseline':>11}"
         )
         for case, results in timings.items():
@@ -54,7 +55,7 @@ def report(output: Path) -> None:
                 )
                 overhead = "" if extra is None else f"{extra:.2f}"
                 print(
-                    f"{case:16} {library:9} {mean:11.2f} {rate:12,.0f} "
+                    f"{case:{width}} {library:9} {mean:11.2f} {rate:12,.0f} "
                     f"{spread:10.2f} {overhead:>11} {ratio(vs_native):>10} "
                     f"{ratio(vs_baseline):>11}"
                 )

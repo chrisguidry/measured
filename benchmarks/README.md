@@ -70,7 +70,7 @@ Add `--library baseline --baseline <commit>` to include a saved revision.
 Use `--lists --case list_sum_1000` to time just the sum of 1,000 values.
 
 Each call processes 10, 1,000 or 100,000 elements. Each worker uses the
-same seed (729) to draw values from 0.1 through 99.9 in steps of 0.1.
+same seed (729). By default it draws values from 0.1 through 99.9 in steps of 0.1.
 Before timing, it checks the results against the original integer tenths
 and verifies the units. The timer includes building the output list or
 column. Only the checks iterate over the column as individual quantities.
@@ -79,6 +79,14 @@ These inputs model readings recorded to a fixed resolution. With only 999
 possible values, the longer columns contain many repeats. Columns can
 reuse exact float readings within an operation. Expect smaller gains for
 conversion, addition and summation when every reading is different.
+
+To compare with readings that rarely repeat, use
+`--lists --case list_add_1000 --case list_add_varied_1000`. All operations
+and sizes support `_varied` before the size. These cases draw readings
+uniformly from −100 to 100 and durations from 0.1 to 100 seconds.
+The checks use `math.fsum` for addition and summation. When readings
+cancel, a small rounding error can be large relative to the result, so
+the checks allow an absolute error of one float step at 100 per input.
 
 | Case | Python floats | List of quantities | Column |
 | --- | --- | --- | --- |

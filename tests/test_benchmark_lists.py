@@ -13,6 +13,15 @@ def test_list_sizes(size: int) -> None:
     assert len(cast(list[float], construct())) == size
 
 
+@pytest.mark.parametrize("size", [10, 1000, 100000])
+def test_varied_readings_are_distinct_and_signed(size: int) -> None:
+    construct = list_workload("native", f"list_construct_varied_{size}")
+    readings = cast(list[float], construct())
+
+    assert len(set(readings)) == size
+    assert -100 <= min(readings) < 0 < max(readings) <= 100
+
+
 @pytest.mark.parametrize(
     "operation, unit, first, last",
     [
@@ -20,6 +29,10 @@ def test_list_sizes(size: int) -> None:
         ("convert", Kilo * Meter, 0.0719, 0.0602),
         ("add", Meter, 96.9, 121.7),
         ("divide", Meter / Second, 71.9 / 25, 60.2 / 61.5),
+        ("construct_varied", Meter, 40.248687543940235, -4.93680060904083),
+        ("convert_varied", Kilo * Meter, 0.04024868754394024, -0.00493680060904083),
+        ("add_varied", Meter, 60.36103532559761, 75.52520058984848),
+        ("divide_varied", Meter / Second, 0.6697385633713955, -0.054706986996972656),
     ],
 )
 def test_list_operations_preserve_order_and_units(
@@ -41,11 +54,15 @@ def test_list_operations_preserve_order_and_units(
 
 
 @pytest.mark.parametrize("library", ["measured", "column"])
-def test_list_sum_preserves_meters(library: str) -> None:
-    native = list_workload("native", "list_sum_10")()
-    measured = list_workload(library, "list_sum_10")()
+@pytest.mark.parametrize(
+    "name, expected",
+    [("list_sum_10", 591.3), ("list_sum_varied_10", 22.59049759769831)],
+)
+def test_list_sum_preserves_meters(library: str, name: str, expected: float) -> None:
+    native = list_workload("native", name)()
+    measured = list_workload(library, name)()
 
-    assert native == pytest.approx(591.3)
+    assert native == pytest.approx(expected)
     assert isinstance(measured, Quantity)
-    assert measured.magnitude == pytest.approx(591.3)
+    assert measured.magnitude == pytest.approx(expected)
     assert measured.unit == Meter

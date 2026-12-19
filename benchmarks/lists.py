@@ -1,17 +1,22 @@
 """Build and validate one list operation before pyperf starts timing it."""
 
 from collections.abc import Callable, Iterable
-from math import isclose
+from decimal import Decimal
+from math import fsum, isclose, ulp
 from random import Random
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
     from measured import Unit
 
-LIST_CASES = {
+DEFAULT_LIST_CASES = {
     f"list_{operation}_{size}": (operation, size)
     for size in (10, 1000, 100000)
     for operation in ("construct", "convert", "add", "divide", "sum")
+}
+LIST_CASES = DEFAULT_LIST_CASES | {
+    f"list_{operation}_varied_{size}": (operation, size)
+    for operation, size in DEFAULT_LIST_CASES.values()
 }
 
 
@@ -98,9 +103,14 @@ def _expected(operation: str, left: list[int], right: list[int]) -> Iterable[flo
     raise ValueError(operation)
 
 
-def list_workload(library: str, name: str) -> Callable[[], object]:
-    operation, size = LIST_CASES[name]
-    rng = Random(729)
+class _Inputs(NamedTuple):
+    values: list[float]
+    others: list[float]
+    expected: Iterable[float]
+    abs_tol: float = 0.0
+
+
+def _tenths(operation: str, size: int, rng: Random) -> _Inputs:
     left = [rng.randrange(1, 1000) for _ in range(size)]
     right = (
         [rng.randrange(1, 1000) for _ in range(size)]
@@ -109,6 +119,35 @@ def list_workload(library: str, name: str) -> Callable[[], object]:
     )
     values = [v / 10 for v in left]
     others = [v / 10 for v in right]
+    return _Inputs(values, others, _expected(operation, left, right))
+
+
+def _varied(operation: str, size: int, rng: Random) -> _Inputs:
+    values = [rng.uniform(-100, 100) for _ in range(size)]
+    match operation:
+        case "construct":
+            return _Inputs(values, [], values.copy())
+        case "convert":
+            return _Inputs(values, [], (v * 0.001 for v in values))
+        case "add":
+            extra = [rng.uniform(-100, 100) for _ in range(size)]
+            expected = (fsum(pair) for pair in zip(values, extra))
+            # Opposite signs can cancel. Allow one float step per input
+            # at the largest reading, even when the result is near zero.
+            return _Inputs(values, extra, expected, 2 * ulp(100.0))
+        case "divide":
+            durations = [rng.uniform(0.1, 100) for _ in range(size)]
+            speeds = (float(Decimal(a) / Decimal(b)) for a, b in zip(values, durations))
+            return _Inputs(values, durations, speeds)
+        case "sum":
+            return _Inputs(values, [], [fsum(values)], size * ulp(100.0))
+    raise ValueError(operation)
+
+
+def list_workload(library: str, name: str) -> Callable[[], object]:
+    operation, size = LIST_CASES[name]
+    inputs = _tenths if name in DEFAULT_LIST_CASES else _varied
+    values, others, expected, abs_tol = inputs(operation, size, Random(729))
     if library == "native":
         workload, unit = _native(operation, values, others), None
     elif library == "measured":
@@ -119,13 +158,12 @@ def list_workload(library: str, name: str) -> Callable[[], object]:
         raise ValueError(f"{library} does not support list workloads")
 
     results = [workload()] if operation == "sum" else workload()
-    expected = _expected(operation, left, right)
     for i, (result, target) in enumerate(zip(results, expected, strict=True)):
         if unit is not None:
             if result.unit != unit:
                 raise ValueError(f"{name}[{i}] returned {result.unit}, expected {unit}")
             result = result.magnitude
-        if not isclose(result, target, rel_tol=1e-12):
+        if not isclose(result, target, rel_tol=1e-12, abs_tol=abs_tol):
             raise ValueError(
                 f"{library} {name}[{i}] returned {result}, expected {target}"
             )
