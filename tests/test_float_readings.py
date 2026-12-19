@@ -37,13 +37,18 @@ def expected_reading(value: float) -> Fraction:
 @example(value=2**-13 + 2**-32)
 @example(value=2**-12 + 2**-32)
 @example(value=0.123456789)
-@example(value=1125899906842624.2)
+# A step here is a quarter. The shortest spelling chooses the even tenth.
+@example(value=2**50 + 0.25)
+@example(value=-(2**50 + 0.75))
 def test_float_readings_agree_with_a_bounded_fraction_search(value: float) -> None:
     assert _reading(value) == expected_reading(value)
 
 
 @given(n=integers(-(10**6), 10**6), d=integers(1, 10**6))
 @example(n=1, d=7)
+# On a 17-place grid, 0.0532008382343 ends in four zeros. The fraction
+# still qualifies with those zeros removed because 14_793**3 < 10**13.
+@example(n=787, d=14_793)
 # This decimal is less than 2e-11 float steps from the rounding midpoint.
 @example(n=500_013_485_317_577, d=10**15)
 @example(n=366_823, d=196_772)
