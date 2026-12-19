@@ -1,9 +1,11 @@
 from decimal import (
+    ROUND_FLOOR,
     Decimal,
     DivisionByZero,
     FloatOperation,
     Inexact,
     InvalidOperation,
+    Rounded,
     localcontext,
 )
 from fractions import Fraction
@@ -159,6 +161,59 @@ def test_float_scaling_reduces_large_readings_before_decimal_conversion() -> Non
     with localcontext():
         assert (length * 0.1).magnitude == Decimal("1e4299")
         assert (length / 10.0).magnitude == Decimal("1e4299")
+
+
+@pytest.mark.parametrize(
+    "distance, factor, expected",
+    [
+        ("-3e-5000", 1 / 3, "-1e-5000"),
+        ("25.00e-5000", 0.4, "1e-4999"),
+        ("1." + "0" * 1200 + "e-5000", 1.0, "1e-5000"),
+        (f"{2**1074}e-5000", ldexp(1.0, -1074), "1e-5000"),
+        ("1e5000", -0.0, "0"),
+    ],
+)
+def test_float_products_keep_large_decimal_exponents(
+    distance: str, factor: float, expected: str
+) -> None:
+    product = (Decimal(distance) * Meter) * factor
+    assert isinstance(product.magnitude, Decimal)
+    assert product.magnitude.as_tuple() == Decimal(expected).as_tuple()
+    assert ((factor * Meter) * Decimal(distance)).magnitude == Decimal(expected)
+
+
+def test_scaling_a_long_decimal_coefficient_with_no_trailing_zeros() -> None:
+    distance = Decimal("9" * 1300 + "e-7000")
+    assert ((distance * Meter) * 1.0).magnitude == +distance
+    assert ((1.0 * Meter) / distance).magnitude == 1 / distance
+
+
+def test_decimal_scaling_cancels_the_power_of_two_in_a_large_float() -> None:
+    length = Decimal(f"{2**14000}e-6000") * Meter
+    assert (length * 2.0**1023).magnitude == Decimal(2**9023) / 5**6000
+
+
+def test_a_large_exact_reciprocal_discards_only_zeros() -> None:
+    with localcontext() as context:
+        context.prec = 4
+        context.clear_flags()
+        quotient = (0.1 * Meter) / Decimal("-1e-5000")
+
+        assert isinstance(quotient.magnitude, Decimal)
+        assert quotient.magnitude.as_tuple() == Decimal("-1.000e4999").as_tuple()
+        assert context.flags[Rounded]
+        assert not context.flags[Inexact]
+
+
+def test_float_division_rounds_a_tiny_decimal_in_the_active_context() -> None:
+    with localcontext() as context:
+        context.prec = 4
+        context.rounding = ROUND_FLOOR
+        length = Decimal("-1e-5000") * Meter
+        assert (length / 3.0).magnitude == Decimal("-3.334e-5001")
+        context.traps[Inexact] = True
+        with pytest.raises(Inexact):
+            _ = length / 3.0
 
 
 @pytest.mark.parametrize(
