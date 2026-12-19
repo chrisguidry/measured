@@ -95,6 +95,10 @@ def _float_ratio(value: float) -> tuple[int, int]:
     to avoid coincidental matches. An exact binary ratio needs only the
     spacing test. Integers and subnormals always retain their exact values.
     """
+    # For 1/7 the decimal fallback is 0.14285714285714285. We recover
+    # 1/7 because it rounds to that float and passes measured's own q³
+    # rule (7³ ≤ 10**17). For the next float, 0.14285714285714288, the
+    # round trip fails and we keep the decimal.
     if type(value) is not float:
         return _general_float_ratio(value)
     if value.is_integer():
@@ -114,12 +118,15 @@ def _float_ratio(value: float) -> tuple[int, int]:
     if (significand & grid.dyadic_mask) == 0:
         return value.as_integer_ratio()
 
-    # value * 10**places = product / 2**shift. A decimal rounds to
-    # value if product lies within half a float step of a multiple of
-    # 2**shift. A step spans 5**places integers, an odd width. Shift
-    # the interval [-radius, radius] to [0, 5**places) so one comparison
-    # tests both bounds and the quotient gives the matching decimal.
+    # For k decimal places, 10**k = 2**k * 5**k. Cancel 2**k against
+    # 2**bits to get value * 10**k = product / 2**shift. For background
+    # on rounding intervals and powers of five, see Ulf Adams, Ryū §2.2
+    # https://doi.org/10.1145/3192366.3192369
     product = significand * grid.fives
+    # The product must lie within half a float step of a multiple of
+    # 2**shift. A step spans 5**k integers, an odd width. Adding radius
+    # moves [-radius, radius] to [0, 5**k). The mask gives the remainder
+    # to test and the right shift gives the quotient (the decimal digits).
     rounded = product + grid.radius
     if (rounded & grid.remainder_mask) < grid.fives:
         digits = rounded >> grid.shift
@@ -197,11 +204,17 @@ def _previous_remainder(
 ) -> float | None:
     # Positive float remainders are exact. Both operands are multiples
     # of the smaller operand's spacing, and the remainder is smaller still.
-    # In units of the initial denominator, a matching convergent p/q
-    # with q ≤ Q has remainder r = |qx - p| ≤ q × step/2 ≤ 1/(4q).
-    # The preceding remainder r′ satisfies q r′ + q′ r = 1. Since q′ ≤ q,
-    # r′ ≥ 1/Q - r, strictly above either cutoff.
-    # By the time we stop, the remainder must be ≤ r ≤ Q × step/2.
+    #
+    # Consecutive convergents p′/q′ and p/q have determinant pq′ - p′q = ±1.
+    # See Paul Loya, Real Analysis I, Cor. 7.6
+    # https://people.math.binghamton.edu/dikran/478/Ch7.pdf#page=18
+    #
+    # Let x be the reading and Q the denominator limit. Divide remainders
+    # by the initial denominator. A matching convergent p/q with q ≤ Q
+    # then has remainder r = |qx - p| ≤ q × step/2 ≤ 1/(4q).
+    # The nonzero errors have opposite signs, so q r′ + q′ r = 1.
+    # Since q′ ≤ q, the preceding remainder r′ ≥ 1/Q - r exceeds either
+    # cutoff. By the time we stop, the remainder must be ≤ r ≤ Q × step/2.
     while current > cutoff:
         previous, current = current, previous % current
     return previous if current <= tolerance else None
@@ -209,8 +222,11 @@ def _previous_remainder(
 
 def _last_convergent(n: int, d: int, limit: int) -> tuple[int, int]:
     """Return the last convergent within the limit for reduced n/d with 1 ≤ limit < d."""
-    # A p/q rounding to the float is within half a step, at most 1/(4q²),
-    # so it must be a convergent by Legendre's theorem. Later convergents
+    # By Legendre's criterion, a reduced p/q with |n/d - p/q| < 1/(2q²)
+    # is a convergent. See the converse of Thm. 7.21 in Loya, Real Analysis I
+    # https://people.math.binghamton.edu/dikran/478/Ch7.pdf#page=44
+    #
+    # A match lies within half a step, at most 1/(4q²). Later convergents
     # are closer, but fractions within the limit are at least two steps apart.
     p0, q0, p, q = 0, 1, 1, 0
     while True:
