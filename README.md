@@ -36,6 +36,11 @@ Addition and division pair readings by position and require equal lengths.
 Addition converts to the left column's unit. `sum()` adds from left to right,
 starting with zero in the column's unit.
 
+The public fields of `measured` values are read-only, including the factors
+of a unit. To change a reading, create a new quantity with the same unit,
+such as `12 * distance.unit`. You can still register aliases, define new
+dimensions and add conversions.
+
 The goal of `measured` is to provide a sound foundation for recording and converting
 physical quantities, while maintaining the integrity of their units and dimensions.
 

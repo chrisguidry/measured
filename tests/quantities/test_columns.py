@@ -47,6 +47,15 @@ def test_column_is_immutable() -> None:
         column.magnitudes = ()  # ty: ignore[invalid-assignment] tests immutability
 
 
+@pytest.mark.parametrize("field", ["magnitudes", "unit"])
+def test_column_fields_cannot_be_deleted(field: str) -> None:
+    column = (1, 2) * Meter
+    with pytest.raises(AttributeError):
+        delattr(column, field)
+
+    assert column == (1, 2) * Meter
+
+
 def test_index_and_slice_keep_the_unit() -> None:
     column = assert_type(range(5) * Meter, Quantities)
 
@@ -340,7 +349,8 @@ def test_reusing_a_column_preserves_its_public_state() -> None:
     column.in_unit(Kilo * Meter)
     column.in_unit(Milli * Meter)
     total = column.sum()
-    total.magnitude = 0
+    with pytest.raises(AttributeError):
+        total.magnitude = 0  # ty: ignore[invalid-assignment] tests immutability
 
     assert column.sum().magnitude == 2.1
     assert repr(column) == display
@@ -385,13 +395,16 @@ def test_overflowing_sum_uses_each_decimal_context() -> None:
         assert context.flags[Inexact]
 
 
-def test_reinitializing_a_column_discards_previous_readings() -> None:
+def test_reinitializing_a_column_cannot_change_its_readings() -> None:
     column = [1.0, 2.0] * Meter
     column.in_unit(Milli * Meter)
     column.in_unit(Kilo * Meter)
     assert column.sum().magnitude == 3.0
 
-    column.__init__([4.0, 5.0], Meter)
+    with pytest.raises(AttributeError):
+        column.__init__([4.0, 5.0], Second)
+    with pytest.raises(AttributeError):
+        column.__setstate__([(4.0, 5.0), Second])
 
-    assert column.sum().magnitude == 9.0
-    assert column.in_unit(Milli * Meter).magnitudes == (4000.0, 5000.0)
+    assert column.sum() == 3.0 * Meter
+    assert column.in_unit(Milli * Meter).magnitudes == (1000.0, 2000.0)

@@ -1,4 +1,7 @@
-from decimal import Decimal
+import pickle
+import weakref
+from copy import copy, deepcopy
+from decimal import Decimal, localcontext
 from typing import Any
 
 import pytest
@@ -7,6 +10,48 @@ from pytest import approx
 from measured import Decibel, Measurement, Quantity, approximately
 from measured.si import Meter, Second
 from measured.us import Foot
+
+
+def test_measurements_support_weak_references() -> None:
+    length = Measurement(5 * Meter, 1)
+    assert weakref.ref(length)() is length
+
+
+@pytest.mark.parametrize("field", ["measurand", "uncertainty"])
+def test_measurement_fields_are_read_only(field: str) -> None:
+    length = Measurement(5 * Meter, -1)
+    with pytest.raises(AttributeError):
+        setattr(length, field, 1 * Second)
+    with pytest.raises(AttributeError):
+        delattr(length, field)
+
+    assert length.measurand == 5 * Meter
+    assert length.uncertainty == 1 * Meter
+
+
+def test_measurement_cannot_be_reinitialized() -> None:
+    length = Measurement(5 * Meter, 1)
+    with pytest.raises(AttributeError):
+        length.__init__(3 * Second, 2)
+    with pytest.raises(AttributeError):
+        length.__setstate__({"measurand": 3 * Second, "uncertainty": 2 * Second})
+
+    assert length.measurand == 5 * Meter
+    assert length.uncertainty == 1 * Meter
+
+
+def test_copying_a_measurement_preserves_its_decimal_uncertainty() -> None:
+    length = Measurement(5 * Meter, Decimal("-0.12340"))
+
+    with localcontext(prec=2):
+        shallow = copy(length)
+        deep = deepcopy(length)
+        restored = pickle.loads(pickle.dumps(length))
+
+    assert shallow.measurand == deep.measurand == restored.measurand == 5 * Meter
+    assert shallow.uncertainty == deep.uncertainty == restored.uncertainty
+    assert restored.uncertainty.unit is Meter
+    assert restored.uncertainty.magnitude.as_tuple() == Decimal("0.12340").as_tuple()
 
 
 def test_addition() -> None:

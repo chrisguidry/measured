@@ -8,11 +8,13 @@ and dimensions of quantities introduces significant overhead.  You can use `meas
 for applications where the accuracy of the units is more important than raw numerical
 computing speed.
 
-The value classes of `measured` should generally be treated as immutable.  Rather than
-setting the `magnitude` of a [`Quantity`][measured.Quantity], consider instantiating a
-new one, or performing arithmetic on an existing one to produce new values.  Instances
-of [`Dimension`][measured.Dimension], [`Prefix`][measured.Prefix], and
-[`Unit`][measured.Unit] are always singletons within a Python process.
+The public fields of `measured` values are read-only. To change a reading, create
+a new [`Quantity`][measured.Quantity] or use arithmetic to compute one.
+
+Each [`Dimension`][measured.Dimension], [`Prefix`][measured.Prefix] and
+[`Unit`][measured.Unit] is a singleton within a Python process. Registering aliases
+or conversions affects every use of the unit. Defining a fundamental dimension
+extends the exponent tuples of existing dimensions with a zero.
 
 For more background on the approach taken by this library, please see the material on
 [quantity calculus][1] and [dimensional analysis][2].  `measured` uses the terms
@@ -151,10 +153,13 @@ from collections import defaultdict
 from decimal import Decimal, localcontext
 from functools import lru_cache, total_ordering
 from importlib.metadata import version
+from itertools import zip_longest
 from sys import float_info
+from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Any,
+    Callable,
     ClassVar,
     Dict,
     Iterable,
@@ -174,6 +179,7 @@ from . import formatting
 from .arithmetic import NUMERIC_CLASSES as NUMERIC_CLASSES
 from .arithmetic import Numeric as Numeric
 from .arithmetic import _add, _div, _hypot, _mul, _pow, _power_term, _root, _sub
+from .immutability import Frozen
 
 if TYPE_CHECKING:  # pragma: no cover
     from pydantic import GetCoreSchemaHandler
@@ -204,7 +210,7 @@ class FractionalDimensionError(ValueError):
         )
 
 
-class Dimension:
+class Dimension(Frozen):
     """Dimension represents the kind of physical quantity being measured.
 
     Unless you're doing something really cool, you probably won't instantiate new
@@ -286,16 +292,12 @@ class Dimension:
     """
 
     _known: ClassVar[Dict[Tuple[int, ...], "Dimension"]] = {}
-    _initialized: bool
-
     _fundamental: ClassVar[List["Dimension"]] = []
     _by_name: ClassVar[Dict[str, "Dimension"]] = {}
+    _labels: ClassVar[dict["Dimension", tuple[str | None, str | None]]] = {}
 
-    __slots__ = ("_initialized", "exponents", "name", "symbol")
-
-    exponents: Tuple[int, ...]
-    name: Optional[str]
-    symbol: Optional[str]
+    __slots__ = ("_exponents",)
+    _exponents: Tuple[int, ...]
 
     def __new__(
         cls,
@@ -303,31 +305,44 @@ class Dimension:
         name: Optional[str] = None,
         symbol: Optional[str] = None,
     ) -> "Dimension":
-        key = exponents
+        # A saved dimension may predate the newest fundamental dimensions.
+        # Ignore trailing zeroes so it still resolves to the same instance.
+        end = len(exponents)
+        while end and not exponents[end - 1]:
+            end -= 1
+        key = exponents[:end]
         if key in cls._known:
-            return cls._known[key]
+            known = cls._known[key]
+            if (name or symbol) and known not in cls._labels:
+                known._register(name, symbol)
+            return known
 
         self = super().__new__(cls)
-        self._initialized = False
+        object.__setattr__(self, "_exponents", key)
+        self._register(name, symbol)
         cls._known[key] = self
         return self
 
-    def __init__(
-        self,
-        exponents: Tuple[int, ...],
-        name: Optional[str] = None,
-        symbol: Optional[str] = None,
-    ) -> None:
-        if self._initialized:
-            return
-
-        self.exponents = exponents
-        self.name = name
-        self.symbol = symbol
-        self._initialized = True
-
+    def _register(self, name: str | None, symbol: str | None) -> None:
+        if name and self._by_name.get(name, self) is not self:
+            raise ValueError(f"A dimension named {name} is already defined")
+        if name is not None or symbol is not None:
+            self._labels[self] = name, symbol
         if name:
             self._by_name[name] = self
+
+    @property
+    def exponents(self) -> Tuple[int, ...]:
+        width = len(self._fundamental) + 1
+        return self._exponents + (0,) * (width - len(self._exponents))
+
+    @property
+    def name(self) -> str | None:
+        return self._labels.get(self, (None, None))[0]
+
+    @property
+    def symbol(self) -> str | None:
+        return self._labels.get(self, (None, None))[1]
 
     @classmethod
     def fundamental(cls) -> Iterable["Dimension"]:
@@ -339,8 +354,8 @@ class Dimension:
 
         The fundamental dimensions are those defined directly using
         [`Dimension.define`][measured.Dimension.define], like those provided by
-        `measured`.  The length and order of these Dimensions is also the length and
-        order of each Dimensions `exponents` tuple.
+        `measured`. The `exponents` tuple follows this order, with a trailing
+        zero for the next fundamental dimension.
         """
         return list(cls._fundamental)
 
@@ -360,17 +375,10 @@ class Dimension:
             # other dimensions start with their exponent at one, and all others zero
             exponents = tuple(([0] * index) + [1])
 
-        dimension = cls(exponents, name=name, symbol=symbol)
-
-        # resize the keys for all previously known dimensions to account
-        # for this new fundamental dimension
-        for previous in list(cls._known.values()):
-            del cls._known[previous.exponents]
-            previous.exponents += (0,)
-            cls._known[previous.exponents] = previous
-
+        # A saved exponent tuple may already have introduced this axis.
+        dimension = cls(exponents)
+        dimension._register(name, symbol)
         cls._fundamental.append(dimension)
-
         return dimension
 
     @classmethod
@@ -383,9 +391,7 @@ class Dimension:
         cls, dimension: "Dimension", name: str, symbol: Optional[str] = None
     ) -> "Dimension":
         """Registers a new named dimension derived from other dimension"""
-        dimension.name = name
-        dimension.symbol = symbol or str(dimension)
-        cls._by_name[name] = dimension
+        dimension._register(name, symbol or str(dimension))
         return dimension
 
     def unit(self, name: str, symbol: str) -> "Unit":
@@ -400,8 +406,14 @@ class Dimension:
 
     # Pickle support
 
-    def __getnewargs_ex__(self) -> Tuple[Tuple[Tuple[int, ...]], Dict[str, Any]]:
-        return (self.exponents,), {}
+    def __reduce__(self) -> tuple[type["Dimension"], tuple[Any, ...]]:
+        return type(self), (self.exponents, self.name, self.symbol)
+
+    def __setstate__(self, state: tuple[None, dict[str, Any]]) -> None:
+        # Slot-based pickles carry labels separately from the exponents.
+        # A newer registration in this process takes precedence.
+        if self not in self._labels:
+            self._register(state[1]["name"], state[1]["symbol"])
 
     # JSON support
 
@@ -482,7 +494,8 @@ class Dimension:
     @staticmethod
     @lru_cache(maxsize=None)
     def _multiply(left: "Dimension", right: "Dimension") -> "Dimension":
-        return Dimension(tuple(s + o for s, o in zip(left.exponents, right.exponents)))
+        pairs = zip_longest(left._exponents, right._exponents, fillvalue=0)
+        return Dimension(tuple(a + b for a, b in pairs))
 
     def __mul__(self, other: "Dimension") -> "Dimension":
         if not isinstance(other, Dimension):
@@ -493,7 +506,8 @@ class Dimension:
     @staticmethod
     @lru_cache(maxsize=None)
     def _divide(left: "Dimension", right: "Dimension") -> "Dimension":
-        return Dimension(tuple(s - o for s, o in zip(left.exponents, right.exponents)))
+        pairs = zip_longest(left._exponents, right._exponents, fillvalue=0)
+        return Dimension(tuple(a - b for a, b in pairs))
 
     def __truediv__(self, other: "Dimension") -> "Dimension":
         if not isinstance(other, Dimension):
@@ -505,7 +519,7 @@ class Dimension:
         if not isinstance(power, int):
             return NotImplemented
 
-        return Dimension(tuple(s * power for s in self.exponents))
+        return Dimension(tuple(s * power for s in self._exponents))
 
     def root(self, degree: int) -> "Dimension":
         """Returns the nth root of this Dimension"""
@@ -515,16 +529,16 @@ class Dimension:
         if degree == 0:
             return Number
 
-        if any(s % degree for s in self.exponents):
+        if any(s % degree for s in self._exponents):
             raise FractionalDimensionError(degree, self)
 
-        return Dimension(tuple(s // degree for s in self.exponents))
+        return Dimension(tuple(s // degree for s in self._exponents))
 
     @lru_cache(maxsize=None)
     def as_ratio(self) -> Tuple["Dimension", "Dimension"]:
         """Returns this dimension, split into a numerator and denominator"""
-        numerator = tuple(e if e >= 0 else 0 for e in self.exponents)
-        denominator = tuple(-e if e < 0 else 0 for e in self.exponents)
+        numerator = tuple(e if e >= 0 else 0 for e in self._exponents)
+        denominator = tuple(-e if e < 0 else 0 for e in self._exponents)
         return Dimension(numerator), Dimension(denominator)
 
     def is_factor(self, other: "Dimension") -> bool:
@@ -532,12 +546,10 @@ class Dimension:
         if self is other or self is Number:
             return True
 
-        exponents = [
-            i
-            for i, (mine, theirs) in enumerate(zip(self.exponents, other.exponents))
-            if (theirs and mine) and theirs >= mine
-        ]
-        return bool(exponents)
+        return any(
+            mine and theirs and theirs >= mine
+            for mine, theirs in zip(self._exponents, other._exponents)
+        )
 
 
 from .prefix import Prefix as Prefix  # noqa: E402
@@ -545,7 +557,7 @@ from .prefix import Prefix as Prefix  # noqa: E402
 _Magnitude = TypeVar("_Magnitude", bound=Numeric)
 
 
-class Unit:
+class Unit(Frozen):
     """Unit is a predetermined reference amount or definition for a measurable quantity
 
     `measured` includes a number of well-known units, and additional contributions are
@@ -612,27 +624,18 @@ class Unit:
     UnitKey = Tuple[Prefix, Tuple[Tuple["Unit", int], ...]]
 
     _known: ClassVar[Dict[UnitKey, "Unit"]] = {}
-    _initialized: bool
-
     _base: ClassVar[Set["Unit"]] = set()
     _by_name: ClassVar[Dict[str, "Unit"]] = {}
     _by_symbol: ClassVar[Dict[str, "Unit"]] = {}
+    _names: ClassVar[dict["Unit", tuple[str, ...]]] = {}
+    _symbols: ClassVar[dict["Unit", tuple[str, ...]]] = {}
 
-    __slots__ = (
-        "_initialized",
-        "_order",
-        "prefix",
-        "factors",
-        "dimension",
-        "names",
-        "symbols",
-    )
+    __slots__ = ("_order", "prefix", "factors", "dimension")
 
+    _order: int
     prefix: Prefix
     factors: Mapping["Unit", int]
     dimension: Dimension
-    names: Tuple[str, ...]
-    symbols: Tuple[str, ...]
 
     def __new__(
         cls,
@@ -642,39 +645,55 @@ class Unit:
         name: Optional[str] = None,
         symbol: Optional[str] = None,
     ) -> "Unit":
-        key = cls._build_key(prefix, factors)
-        if key in cls._known:
-            return cls._known[key]
+        names = (name,) if name else ()
+        symbols = (symbol,) if symbol else ()
+        return cls._from_definition(prefix, factors, dimension, names, symbols)
 
-        if name and name in cls._by_name:
-            return cls._by_name[name]
-
-        self = super().__new__(cls)
-        self._initialized = False
-        self._order = len(cls._known)
-        if not factors:
-            key = cls._build_key(prefix, {self: 1})
-        cls._known[key] = self
-        return self
-
-    def __init__(
-        self,
+    @classmethod
+    def _from_definition(
+        cls,
         prefix: Prefix,
         factors: Mapping["Unit", int],
         dimension: Dimension,
-        name: Optional[str] = None,
-        symbol: Optional[str] = None,
-    ) -> None:
-        if self._initialized:
-            return
+        names: tuple[str, ...],
+        symbols: tuple[str, ...],
+    ) -> "Unit":
+        # The key and the ordered factors must describe the same snapshot.
+        parts = dict(factors)
+        key = cls._build_key(prefix, parts)
+        if key in cls._known:
+            known = cls._known[key]
+            if known.dimension is not dimension:
+                raise ValueError("These factors already define a different dimension")
+            if (names or symbols) and not known.names and not known.symbols:
+                known._register(names, symbols)
+            return known
 
-        self.prefix = prefix
-        self.factors = factors or {self: 1}
-        self.dimension = dimension
-        self.names = tuple()
-        self.symbols = tuple()
-        self.alias(name=name, symbol=symbol)
-        self._initialized = True
+        if not parts:
+            # Base units serialize without their self-reference. A matching
+            # name alone cannot identify a unit from a different registry.
+            symbol = symbols[0] if symbols else ""
+            base = cls._by_name.get(names[0]) if names else cls._by_symbol.get(symbol)
+            if (
+                base is not None
+                and base.dimension is dimension
+                and base.prefix is prefix
+                and base.factors == {base: 1}
+                and (not symbol or cls._by_symbol.get(symbol, base) is base)
+            ):
+                return base
+
+        self = super().__new__(cls)
+        if not parts:
+            parts[self] = 1
+            key = cls._build_key(prefix, parts)
+        object.__setattr__(self, "_order", len(cls._known))
+        object.__setattr__(self, "prefix", prefix)
+        object.__setattr__(self, "factors", MappingProxyType(parts))
+        object.__setattr__(self, "dimension", dimension)
+        self._register(names, symbols)
+        cls._known[key] = self
+        return self
 
     @classmethod
     def _build_key(cls, prefix: Prefix, factors: Mapping["Unit", int]) -> UnitKey:
@@ -688,13 +707,14 @@ class Unit:
     @classmethod
     def define(cls, dimension: Dimension, name: str, symbol: str) -> "Unit":
         """Defines a new base unit"""
-        if name in cls._by_name:
-            raise ValueError(f"A unit named {name} is already defined")
-
-        if symbol in cls._by_symbol:
-            raise ValueError(f"A unit with symbol {symbol} is already defined")
-
+        # A pickle may have introduced this base before its system was imported.
         unit = cls(IdentityPrefix, {}, dimension, name, symbol)
+        if (
+            unit in cls._base
+            or unit.name != (name or None)
+            or unit.symbol != (symbol or None)
+        ):
+            raise ValueError(f"A unit named {name or symbol} is already defined")
         cls._base.add(unit)
         return unit
 
@@ -737,44 +757,64 @@ class Unit:
 
     def alias(self, name: Optional[str] = None, symbol: Optional[str] = None) -> None:
         """Adds an alternative name and/or symbol to the unit"""
-        # A rejected symbol must not leave a new name on the shared unit.
-        if name and name in self._by_name and self._by_name[name] is not self:
-            raise ValueError(f"A unit named {name} is already defined")
+        self._register((name,) if name else (), (symbol,) if symbol else ())
 
-        if symbol:
-            if symbol in self._by_symbol and self._by_symbol[symbol] is not self:
+    def _register(self, names: tuple[str, ...], symbols: tuple[str, ...]) -> None:
+        # A rejected alias must leave the entire registration untouched.
+        for name in names:
+            if self._by_name.get(name, self) is not self:
+                raise ValueError(f"A unit named {name} is already defined")
+
+        for symbol in symbols:
+            if self._by_symbol.get(symbol, self) is not self:
                 raise ValueError(f"A unit with symbol {symbol} is already defined")
-
             if " " in symbol:
                 raise ValueError(f"{symbol!r} will not be parsable if it has spaces.")
 
-        if name:
-            self.names = self.names + (name,)
-            self._by_name[name] = self
+        for name in names:
+            if name not in self._by_name:
+                self._names[self] = self.names + (name,)
+                self._by_name[name] = self
 
-        if symbol:
-            self.symbols = self.symbols + (symbol,)
-            self._by_symbol[symbol] = self
+        for symbol in symbols:
+            if symbol not in self._by_symbol:
+                self._symbols[self] = self.symbols + (symbol,)
+                self._by_symbol[symbol] = self
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return self._names.get(self, ())
+
+    @property
+    def symbols(self) -> tuple[str, ...]:
+        return self._symbols.get(self, ())
 
     @property
     def name(self) -> Optional[str]:
-        return self.names[0] if self.names else None
+        names = self.names
+        return names[0] if names else None
 
     @property
     def symbol(self) -> Optional[str]:
-        return self.symbols[0] if self.symbols else None
+        symbols = self.symbols
+        return symbols[0] if symbols else None
 
     # Pickle support
 
-    def __getnewargs_ex__(
-        self,
-    ) -> Tuple[Tuple[Prefix, Mapping["Unit", int], Dimension], Dict[str, Any]]:
-        factors: Mapping["Unit", int] = (
-            {} if self.factors == {self: 1} else self.factors
+    def _constructor_factors(self) -> dict["Unit", int]:
+        return {} if self.factors == {self: 1} else dict(self.factors)
+
+    def __reduce__(self) -> tuple[Callable[..., "Unit"], tuple[Any, ...]]:
+        return self._from_definition, (
+            self.prefix,
+            self._constructor_factors(),
+            self.dimension,
+            self.names,
+            self.symbols,
         )
-        args = (self.prefix, factors, self.dimension)
-        kwargs = {"name": self.name, "symbol": self.symbol}
-        return args, kwargs
+
+    def __setstate__(self, state: object) -> None:
+        """Keep current aliases and registration order when loading saved slots."""
 
     # JSON support
 
@@ -1124,16 +1164,36 @@ class Quantity:
 
     """
 
-    __slots__ = ("magnitude", "unit")
+    # Every arithmetic result constructs a Quantity. Read-only properties
+    # keep the two slot writes in the constructor as ordinary assignments.
+    __slots__ = ("_magnitude", "_unit")
 
-    magnitude: Numeric
-    unit: Unit
+    _magnitude: Numeric
+    _unit: Unit
 
-    def __init__(self, magnitude: Numeric, unit: Union[Unit, str]):
-        self.magnitude = magnitude
+    def __init__(self, magnitude: Numeric, unit: Union[Unit, str]) -> None:
+        self._magnitude = magnitude
         if type(unit) is not Unit and isinstance(unit, str):
             unit = Unit.parse(unit)
-        self.unit = unit
+        self._unit = unit
+
+    @property
+    def magnitude(self) -> Numeric:
+        return self._magnitude
+
+    @property
+    def unit(self) -> Unit:
+        return self._unit
+
+    def __reduce__(self) -> tuple[type["Quantity"], tuple[Numeric, Unit]]:
+        return type(self), (self._magnitude, self._unit)
+
+    def __setstate__(self, state: tuple[None, dict[str, Any]]) -> None:
+        # Slot pickles store the public attribute names.
+        if hasattr(self, "_unit"):
+            raise AttributeError("Cannot restore over an existing Quantity")
+        _, fields = state
+        self.__init__(fields["magnitude"], fields["unit"])
 
     def unprefixed(self) -> "Quantity":
         """Reduces this Quantity into a new Quantity expressed only in base units
@@ -1222,17 +1282,10 @@ class Quantity:
     # SQLAlchemy support
 
     def __composite_values__(self) -> Tuple[Numeric, str]:
-        """
-        From the [SQLAlchemy documentation][1]:
+        """Return the magnitude and unit string in constructor order.
 
-            The requirements for the custom datatype class are that it have a
-            constructor which accepts positional arguments corresponding to its column
-            format, and also provides a method __composite_values__() which returns the
-            state of the object as a list or tuple, in order of its column-based
-            attributes. It also should supply adequate __eq__() and __ne__() methods
-            which test the equality of two instances.
-
-            [1]: https://docs.sqlalchemy.org/en/20/orm/composites.html
+        [SQLAlchemy](https://docs.sqlalchemy.org/en/20/orm/composites.html)
+        uses these two columns to reconstruct the quantity when it loads a row.
         """
         return self.magnitude, str(self.unit)
 
@@ -1294,20 +1347,20 @@ class Quantity:
 
     def __mul__(self, other: Union["Quantity", "Unit", Numeric]) -> "Quantity":
         if isinstance(other, Unit):
-            return Quantity(self.magnitude, self.unit * other)
+            return Quantity(self._magnitude, self._unit * other)
 
         if isinstance(other, Quantity):
-            x, y = self.magnitude, other.magnitude
+            x, y = self._magnitude, other._magnitude
             if (type(x) is int or type(x) is float) and (
                 type(y) is int or type(y) is float
             ):
                 product = x * y
             else:
                 product = _mul(x, y)
-            return Quantity(product, self.unit * other.unit)
+            return Quantity(product, self._unit * other._unit)
 
         if isinstance(other, NUMERIC_CLASSES):
-            return Quantity(_mul(self.magnitude, other), self.unit)
+            return Quantity(_mul(self._magnitude, other), self._unit)
 
         return NotImplemented
 
@@ -1315,10 +1368,10 @@ class Quantity:
 
     def __truediv__(self, other: Union["Quantity", "Unit", Numeric]) -> "Quantity":
         if isinstance(other, Unit):
-            return Quantity(self.magnitude, self.unit / other)
+            return Quantity(self._magnitude, self._unit / other)
 
         if isinstance(other, Quantity):
-            x, y = self.magnitude, other.magnitude
+            x, y = self._magnitude, other._magnitude
             if (type(x) is int or type(x) is float) and (
                 type(y) is int or type(y) is float
             ):
@@ -1328,17 +1381,17 @@ class Quantity:
                     # Converting an integer can overflow even when the quotient fits.
                     pass
                 else:
-                    return Quantity(quotient, self.unit / other.unit)
-            return Quantity(_div(x, y), self.unit / other.unit)
+                    return Quantity(quotient, self._unit / other._unit)
+            return Quantity(_div(x, y), self._unit / other._unit)
 
         if isinstance(other, NUMERIC_CLASSES):
-            return Quantity(_div(self.magnitude, other), self.unit)
+            return Quantity(_div(self._magnitude, other), self._unit)
 
         return NotImplemented
 
     def __rtruediv__(self, other: Numeric) -> "Quantity":
         if isinstance(other, NUMERIC_CLASSES):
-            return Quantity(_div(other, self.magnitude), self.unit**-1)
+            return Quantity(_div(other, self._magnitude), self._unit**-1)
 
         return NotImplemented
 
@@ -1346,25 +1399,25 @@ class Quantity:
         # Decimal treats zero to the zeroth power as an invalid operation.
         if power == 0:
             return 1 * One
-        return Quantity(_pow(self.magnitude, power), self.unit**power)
+        return Quantity(_pow(self._magnitude, power), self._unit**power)
 
     def root(self, degree: int) -> "Quantity":
         """Returns the nth root of this Quantity"""
         if degree == 0:
             return 1 * One
-        unit = self.unit.root(degree)
-        return Quantity(_root(self.magnitude, degree), unit)
+        unit = self._unit.root(degree)
+        return Quantity(_root(self._magnitude, degree), unit)
 
     def __neg__(self) -> "Quantity":
-        return Quantity(-self.magnitude, self.unit)
+        return Quantity(-self._magnitude, self._unit)
 
     def __pos__(self) -> "Quantity":
-        return Quantity(+self.magnitude, self.unit)
+        return Quantity(+self._magnitude, self._unit)
 
     def __abs__(self) -> "Quantity":
-        absolute = abs(self.magnitude)
+        absolute = abs(self._magnitude)
         assert isinstance(absolute, NUMERIC_CLASSES)
-        return Quantity(absolute, self.unit)
+        return Quantity(absolute, self._unit)
 
     def __eq__(self, other: Any) -> bool:
         if isinstance(other, Level):
@@ -1373,8 +1426,9 @@ class Quantity:
         if not isinstance(other, Quantity):
             return NotImplemented
 
-        if self.unit is other.unit and type(self.magnitude) is type(other.magnitude):
-            return self.magnitude == other.magnitude
+        x, y = self._magnitude, other._magnitude
+        if self._unit is other._unit and type(x) is type(y):
+            return x == y
 
         try:
             left, right = conversions.comparable(self, other)
@@ -1389,8 +1443,9 @@ class Quantity:
         if not isinstance(other, Quantity):
             return NotImplemented
 
-        if self.unit is other.unit and type(self.magnitude) is type(other.magnitude):
-            return self.magnitude < other.magnitude
+        x, y = self._magnitude, other._magnitude
+        if self._unit is other._unit and type(x) is type(y):
+            return x < y
 
         try:
             left, right = conversions.comparable(self, other)
@@ -1402,7 +1457,26 @@ class Quantity:
         return unit.level(self)
 
 
-class Logarithm:
+class _LogarithmicName(Frozen):
+    __slots__ = ("__weakref__",)
+
+    _aliases: ClassVar[dict["_LogarithmicName", tuple[str | None, str | None]]] = {}
+
+    def _register_alias(self, name: str | None, symbol: str | None) -> None:
+        if name is not None or symbol is not None:
+            # A pickle may supply a missing label but cannot replace a local one.
+            self._aliases.setdefault(self, (name, symbol))
+
+    @property
+    def name(self) -> Optional[str]:
+        return self._aliases.get(self, (None, None))[0]
+
+    @property
+    def symbol(self) -> Optional[str]:
+        return self._aliases.get(self, (None, None))[1]
+
+
+class Logarithm(_LogarithmicName):
     """A `Logarithm` forms a family of [`LogarithmicUnits`][measured.LogarithmicUnit],
     which measures the _ratio_ of a measured [`Quantity`][measured.Quantity] to a
     reference [`Quantity`][measured.Quantity] on a logarithmic scale.  Commonly used
@@ -1435,13 +1509,10 @@ class Logarithm:
     """
 
     _known: ClassVar[Dict[Tuple[float, Prefix], "Logarithm"]] = {}
-    _initialized: bool
+    __slots__ = ("base", "prefix")
 
     base: float
     prefix: Prefix
-    _power_exponent: int = 1
-    name: Optional[str]
-    symbol: Optional[str]
 
     def __new__(
         cls,
@@ -1452,33 +1523,23 @@ class Logarithm:
     ) -> "Logarithm":
         key = (base, prefix)
         if key in cls._known:
-            return cls._known[key]
+            known = cls._known[key]
+            known._register_alias(name, symbol)
+            return known
 
         self = super().__new__(cls)
-        self._initialized = False
+        object.__setattr__(self, "base", base)
+        object.__setattr__(self, "prefix", prefix)
+        self._register_alias(name, symbol)
         cls._known[key] = self
         return self
 
-    def __init__(
-        self,
-        base: float,
-        prefix: Prefix = Prefix(0, 0),
-        name: Optional[str] = None,
-        symbol: Optional[str] = None,
-    ) -> None:
-        if self._initialized:
-            return
-
-        self.base = base
-        self.prefix = prefix
-        self.name = name
-        self.symbol = symbol
-        self._initialized = True
+    def __reduce__(self) -> tuple[type["Logarithm"], tuple[Any, ...]]:
+        return type(self), (self.base, self.prefix, self.name, self.symbol)
 
     def alias(self, name: str, symbol: str) -> "Logarithm":
         """Gives a name and symbol to this Logarithm"""
-        self.name = name
-        self.symbol = symbol
+        self._aliases[self] = name, symbol
         return self
 
     __repr__ = formatting.logarithm_repr
@@ -1499,7 +1560,10 @@ class Logarithm:
 
     @property
     def _scale(self) -> Numeric:
-        return _mul(Logarithm(self.base)._power_exponent, self.prefix.quantify())
+        # Nepers measure field amplitude. Power varies as its square, including
+        # when a prefix scales the neper.
+        power_exponent = 2 if self.base == math.e else 1
+        return _mul(power_exponent, self.prefix.quantify())
 
     def _value(
         self, magnitude: Numeric, reference: Numeric, power_ratio: int
@@ -1565,7 +1629,7 @@ class Logarithm:
         return float(left) + adjustment / scale
 
 
-class LogarithmicUnit:
+class LogarithmicUnit(_LogarithmicName):
     """A `LogarithmicUnit` represents a _ratio_ of a measured
     [`Quantity`][measured.Quantity] to a reference [`Quantity`][measured.Quantity] on a
     logarithmic scale.
@@ -1597,12 +1661,10 @@ class LogarithmicUnit:
     """
 
     _known: ClassVar[Dict[Tuple[Logarithm, Unit, Numeric], "LogarithmicUnit"]] = {}
-    _initialized: bool
+    __slots__ = ("logarithm", "reference")
 
     logarithm: Logarithm
     reference: Quantity
-    name: Optional[str]
-    symbol: Optional[str]
 
     def __new__(
         cls,
@@ -1616,34 +1678,32 @@ class LogarithmicUnit:
         reference = reference.unprefixed()
         key = (logarithm, reference.unit, reference.magnitude)
         if key in cls._known:
-            return cls._known[key]
+            known = cls._known[key]
+            known._register_alias(name, symbol)
+            return known
 
         self = super().__new__(cls)
-        self._initialized = False
+        object.__setattr__(self, "logarithm", logarithm)
+        object.__setattr__(self, "reference", reference)
+        self._register_alias(name, symbol)
         cls._known[key] = self
         return self
 
-    def __init__(
-        self,
-        logarithm: Logarithm,
-        reference: Quantity,
-        name: Optional[str] = None,
-        symbol: Optional[str] = None,
-    ) -> None:
-        if self._initialized:
-            return
-
-        self.logarithm = logarithm
-        self.reference = reference.unprefixed()
-        self.name = name
-        self.symbol = symbol
-        self._initialized = True
+    def __reduce__(self) -> tuple[type["LogarithmicUnit"], tuple[Any, ...]]:
+        return type(self), (self.logarithm, self.reference, self.name, self.symbol)
 
     def alias(self, name: str, symbol: str) -> "LogarithmicUnit":
         """Gives a name and symbol to this LogarithmicUnit"""
-        assert not self.name and not self.symbol
-        self.name = name
-        self.symbol = symbol
+        # Unpickling can register the alias before the defining module runs.
+        registered = self._aliases.get(self, (None, None))
+        if registered == (name, symbol):
+            return self
+        if any(registered):
+            raise ValueError(
+                f"Cannot register {(name, symbol)!r}. This logarithmic unit "
+                f"already has the alias {registered!r}."
+            )
+        self._aliases[self] = name, symbol
         return self
 
     @property
@@ -1684,7 +1744,7 @@ class LogarithmicUnit:
         return Level(magnitude, self)
 
 
-class Level:
+class Level(Frozen):
     """A `Level` is analogous to a [`Quantity`][measured.Quantity], but represents a
     ratio of a quantity to a reference quantity.  The reference quantity is captured by
     the [`LogarithmicUnit`][measured.LogarithmicUnit].
@@ -1696,12 +1756,19 @@ class Level:
         unit (LogarithmicUnit): the [`LogarithmicUnit`][measured.LogarithmicUnit]
     """
 
+    __slots__ = ("magnitude", "unit", "__weakref__")
+
     magnitude: Numeric
     unit: LogarithmicUnit
 
-    def __init__(self, magnitude: Numeric, unit: LogarithmicUnit) -> None:
-        self.magnitude = magnitude
-        self.unit = unit
+    def __new__(cls, magnitude: Numeric, unit: LogarithmicUnit) -> "Level":
+        self = super().__new__(cls)
+        object.__setattr__(self, "magnitude", magnitude)
+        object.__setattr__(self, "unit", unit)
+        return self
+
+    def __reduce__(self) -> tuple[type["Level"], tuple[Numeric, LogarithmicUnit]]:
+        return type(self), (self.magnitude, self.unit)
 
     __repr__ = formatting.level_repr
     __str__ = formatting.level_str
@@ -1755,7 +1822,7 @@ class Level:
         return NotImplemented
 
 
-class Measurement:
+class Measurement(Frozen):
     """Measurement represents an uncertain measurement of some Quantity, and will
     propagate that uncertainty through arithmetic operations with Quantities and other
     Measurements.
@@ -1825,17 +1892,31 @@ class Measurement:
         '10.000±1.0000% m/s'
     """
 
+    __slots__ = ("measurand", "uncertainty", "__weakref__")
+
     measurand: Quantity
     uncertainty: Quantity
 
     def __init__(
         self, measurand: Quantity, uncertainty: Union[Numeric, Quantity]
     ) -> None:
-        self.measurand = measurand
         if not isinstance(uncertainty, Quantity):
             uncertainty = Quantity(uncertainty, measurand.unit)
         assert uncertainty.unit is measurand.unit
-        self.uncertainty = abs(uncertainty)
+        self._initialize(measurand, abs(uncertainty))
+
+    def _initialize(self, measurand: Quantity, uncertainty: Quantity) -> None:
+        if hasattr(self, "measurand"):
+            raise AttributeError("Cannot reinitialize a Measurement")
+        object.__setattr__(self, "measurand", measurand)
+        object.__setattr__(self, "uncertainty", uncertainty)
+
+    def __getstate__(self) -> dict[str, Quantity]:
+        return {"measurand": self.measurand, "uncertainty": self.uncertainty}
+
+    def __setstate__(self, state: dict[str, Quantity]) -> None:
+        # Reapplying abs() could round a Decimal in the reader's context.
+        self._initialize(state["measurand"], state["uncertainty"])
 
     @property
     def uncertainty_ratio(self) -> float:
@@ -2142,7 +2223,6 @@ One.equals(1 * One)
 # https://en.wikipedia.org/wiki/Neper
 
 Neper = Logarithm(base=math.e, name="neper", symbol="Np")
-Neper._power_exponent = 2
 Octave = Logarithm(base=2, name="octave", symbol="oct")
 Bel = Logarithm(base=10, name="bel", symbol="bel")
 Decibel = (Prefix(10, -1) * Bel).alias(name="decibel", symbol="dB")
