@@ -195,9 +195,14 @@ class _Affine(NamedTuple):
         return self.rounded(self.apply(value), value)
 
     def rounded(self, result: Fraction, *inputs: Numeric) -> Numeric:
-        if self.decimal or any(isinstance(x, Decimal) for x in inputs):
+        if self.decimal:
             return _decimal(result)
-        if result.denominator == 1 and all(isinstance(x, int) for x in inputs):
+        integers = True
+        for value in inputs:
+            if isinstance(value, Decimal):
+                return _decimal(result)
+            integers = integers and isinstance(value, int)
+        if integers and result.denominator == 1:
             return result.numerator
         try:
             return float(result)

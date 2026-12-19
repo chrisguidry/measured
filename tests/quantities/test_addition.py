@@ -1,5 +1,7 @@
 # https://en.wikipedia.org/wiki/Abelian_group
 
+from decimal import Decimal
+
 import pytest
 from hypothesis import example, given
 from hypothesis.strategies import integers
@@ -83,6 +85,24 @@ def test_abelian_addition_commutativity(a: Quantity, b: Quantity) -> None:
 )
 def test_addition_of_different_units(a: Quantity, b: Quantity, c: Quantity) -> None:
     assert a + b == c
+
+
+@pytest.mark.parametrize(
+    "left, right, expected_type",
+    [
+        (1 * Second, 1 * Minute, int),
+        (1 * Second, 1.0 * Minute, float),
+        (1.0 * Second, 1 * Minute, float),
+        (1.0 * Second, Decimal(1) * Minute, Decimal),
+    ],
+)
+def test_both_operands_determine_the_type_of_a_whole_sum(
+    left: Quantity, right: Quantity, expected_type: type
+) -> None:
+    total = left + right
+
+    assert total.magnitude == 61
+    assert isinstance(total.magnitude, expected_type)
 
 
 def test_addition_requires_same_dimension() -> None:
