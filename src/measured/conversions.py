@@ -194,8 +194,22 @@ def combine(left: Quantity, right: Quantity, *, subtract: bool) -> Quantity:
     # Fractions discard significant trailing zeros in Decimal readings.
     # Only floats need normalization when the units already agree.
     same_unit = left_unit is right_unit
-    if same_unit and not isinstance(a, float) and not isinstance(b, float):
-        return Quantity(_sub(a, b) if subtract else _add(a, b), left_unit)
+    if same_unit:
+        if type(a) is float:
+            # Approximate prefixes need binary arithmetic even in the same unit.
+            if (
+                type(b) is float
+                and left_unit.prefix is IdentityPrefix
+                and isfinite(a)
+                and isfinite(b)
+            ):
+                return Quantity(_add_floats(a, -b if subtract else b), left_unit)
+        elif (type(a) is int and type(b) is int) or (
+            type(a) is Decimal and type(b) is Decimal
+        ):
+            return Quantity(a - b if subtract else a + b, left_unit)
+        elif not isinstance(a, float) and not isinstance(b, float):
+            return Quantity(_sub(a, b) if subtract else _add(a, b), left_unit)
 
     path = _plan_conversion(right_unit, left_unit)
     magnitude = _combine_magnitudes(a, b, path, same_unit, subtract=subtract)
