@@ -2,7 +2,7 @@
 
 from decimal import Decimal, Inexact, Rounded, localcontext
 from fractions import Fraction
-from math import copysign, inf, isnan, ulp
+from math import copysign, inf, isnan, nextafter, ulp
 from sys import float_info
 
 import pytest
@@ -138,6 +138,7 @@ def test_integer_arithmetic_in_the_same_unit(a: int, b: int, unit: Unit) -> None
 
 @given(a=integers(-(10**12), 10**12), b=integers(-(10**12), 10**12))
 @example(a=2**26 * 10_000 - 1, b=2**26 * 10_000)
+@example(a=3, b=6)
 def test_four_decimal_places_round_only_after_arithmetic(a: int, b: int) -> None:
     left = (a / 10_000) * Meter
     right = (b / 10_000) * Meter
@@ -161,6 +162,10 @@ def test_thirds_and_sevenths_round_only_after_arithmetic(a: int, b: int) -> None
 @pytest.mark.parametrize(
     "a, b, expected",
     [
+        # Scaling 0.0003 falls just short of 3. Its neighbors must
+        # still be distinct from it when the readings nearly cancel.
+        (nextafter(0.0003, inf), -0.0003, 3e-20),
+        (nextafter(0.0003, 0.0), -0.0003, -1e-19),
         # Multiplication by 10,000 rounds the first reading to 9.
         (0.0009000000000000001, -0.0009, 1e-19),
         # The binary sum is exactly 1, where the step below is smaller.
