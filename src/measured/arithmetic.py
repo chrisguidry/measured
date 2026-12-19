@@ -129,19 +129,39 @@ def _reading(value: Numeric) -> Fraction:
     limit = isqrt(steps // 2)
     # A different fraction is at least 1/(decimal denominator × limit)
     # away. Skip the search when that exceeds one float step.
-    if decimal.denominator * limit >= steps:
-        # An exact binary fraction within the bound needs no inference.
-        # Its shortest decimal can omit digits, as with gigabits in gibibits.
-        binary = Fraction(value)
-        if binary.denominator <= limit:
-            return binary
+    if decimal.denominator * limit < steps:
+        return decimal
 
-        fraction = binary.limit_denominator(limit)
-        if float(fraction) == value:
-            precision = 10 ** -int(reading.as_tuple().exponent)
-            if fraction.denominator**3 <= precision:
-                return fraction
+    # An exact binary fraction within the bound needs no inference.
+    # Its shortest decimal can omit digits, as with gigabits in gibibits.
+    numerator, denominator = value.as_integer_ratio()
+    if denominator <= limit:
+        return Fraction(numerator, denominator)
+
+    # Round the cube root of the precision up to a power of ten for
+    # the search, then check the exact bound on the one candidate.
+    places = -int(reading.as_tuple().exponent)
+    limit = min(limit, 10 ** ((places + 2) // 3))
+    p, q = _last_convergent(numerator, denominator, limit)
+    if p / q == value and q**3 <= 10**places:
+        return Fraction(p, q)
     return decimal
+
+
+def _last_convergent(n: int, d: int, limit: int) -> tuple[int, int]:
+    """Return the last convergent within the limit for reduced n/d with 1 ≤ limit < d."""
+    # A p/q rounding to the float is within half a step, at most 1/(4q²),
+    # so it must be a convergent by Legendre's theorem. Later convergents
+    # are closer, but fractions within the limit are at least two steps apart.
+    p0, q0, p, q = 0, 1, 1, 0
+    while True:
+        a, remainder = divmod(n, d)
+        denominator = q0 + a * q
+        if denominator > limit:
+            return p, q
+        p0, p = p, p0 + a * p
+        q0, q = q, denominator
+        n, d = d, remainder
 
 
 class _Affine(NamedTuple):
