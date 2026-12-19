@@ -32,7 +32,7 @@ parser.add_argument("--list", action="store_true", help="List all available unit
 
 def all_equivalents(quantity: Quantity) -> Generator[Quantity, None, None]:
     # Named units such as psi convert through their factors and may have no
-    # explicit conversions. Snapshot both sets before planning grows the graph.
+    # explicit conversions.
     explicit = (unit for unit, ratios in conversions._ratios.items() if ratios)
     for unit in dict.fromkeys((*explicit, *Unit._by_name.values())):
         if unit is quantity.unit or unit.dimension is not quantity.unit.dimension:

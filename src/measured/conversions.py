@@ -2,12 +2,11 @@ import functools
 from collections import defaultdict, deque
 from decimal import Decimal
 from fractions import Fraction
-from math import gcd, isfinite, ulp
+from math import isfinite, ulp
 from typing import Dict, List, NamedTuple, Tuple
 
 from measured import (
-    FractionalDimensionError,
-    Number,
+    IdentityPrefix,
     Numeric,
     One,
     Quantity,
@@ -25,6 +24,15 @@ from measured.arithmetic import (
     _finite,
     _float_terms,
     _reading,
+)
+from measured.conversion_factors import (
+    Factors,
+    Product,
+    copies,
+    known_product,
+    match_products,
+    quotient,
+    roots,
 )
 
 
@@ -265,27 +273,34 @@ def _plan_conversion(start: Unit, end: Unit) -> _Plan:
             f"No conversion from {start} ({start.dimension}) to {end} ({end.dimension})"
         )
 
-    source = start._unprefixed()
-    target = end._unprefixed()
-    path = _find_path(source, target) or _factor_path(source, target)
+    path: Path = []
+    if start.factors != end.factors:
+        path = _product_path(start.factors, end.factors) or _factor_path(start, end)
+
     # Offsets are expressed in unprefixed units. Scale the source reading
     # before applying them, and the target reading afterwards.
-    path = _combine_ratios(
-        [
-            _ratio(*start.prefix._ratio()),
-            *path,
-            _ratio(*end.prefix._ratio()).interval(-1),
-        ]
-    )
-    return _Plan(path)
+    if start.prefix is not IdentityPrefix:
+        path = [_ratio(*start.prefix._ratio()), *path]
+    if end.prefix is not IdentityPrefix:
+        path = [*path, _ratio(*end.prefix._ratio()).interval(-1)]
+    return _Plan(_combine_ratios(path))
 
 
 def _factor_path(start: Unit, end: Unit) -> Path:
+    # A prefixed spelling can list factors in another order. Use the
+    # unprefixed order when available, since an approximate scale can
+    # overflow if applied before a compensating scale.
+    if start.prefix is not IdentityPrefix:
+        start = known_product(start.factors) or start
+    if end.prefix is not IdentityPrefix:
+        end = known_product(end.factors) or end
+
     # A conversion between two areas can still apply when both are
     # divided by the same unit, even if their lengths have no conversion.
-    quotient = start / end
-    numerator, denominator = quotient.as_ratio()
-    direct = _find_path(numerator, denominator)
+    factors = quotient(start, end)
+    positive = {f: p for f, p in factors.items() if p > 0}
+    negative = {f: -p for f, p in factors.items() if p < 0}
+    direct = _product_path(positive, negative)
     if direct:
         return [scale.interval() for scale in direct]
 
@@ -293,15 +308,16 @@ def _factor_path(start: Unit, end: Unit) -> Path:
 
     # Moving the target across the equality gives each factor a signed
     # power, even when its dimension has no exponents (degrees per radian).
-    pending = list(quotient.factors.items())
+    # Approximate definitions can round differently in another order.
+    # Retain the factor order of a quotient the caller has already built.
+    existing = known_product(factors)
+    pending = list((existing.factors if existing is not None else factors).items())
     powers: Dict[Unit, int] = defaultdict(int)
     while pending:
         factor, power = pending.pop()
         definition = _simpler_definition(factor)
         if definition is not None:
-            path.extend(
-                scale.interval(power) for scale in _find_path(factor, definition)
-            )
+            path.extend(scale.interval(power) for scale in _search(factor, definition))
             pending.extend((f, p * power) for f, p in definition.factors.items())
         else:
             powers[factor] += power
@@ -314,7 +330,7 @@ def _factor_path(start: Unit, end: Unit) -> Path:
         for target, remaining in powers.items():
             if remaining >= 0 or source.dimension is not target.dimension:
                 continue
-            steps = _find_path(source, target)
+            steps = _search(source, target)
             if not steps:
                 continue
             count = min(power, -remaining)
@@ -342,49 +358,18 @@ def _compound_path(powers: Dict[Unit, int]) -> Path | None:
         for unit, edges in _ratios.items()
         if edges and unit.factors.keys() <= powers.keys()
     ]
-    matches: dict[Unit, Path] = {}
+    matches: dict[Product, Path] = {}
     for source in candidates:
         for target in candidates:
             if source is target or source.dimension is not target.dimension:
                 continue
-            ratio = source / target
-            if _copies(powers, ratio) > 0 and (steps := _search(source, target)):
+            ratio = frozenset(quotient(source, target).items())
+            if copies(powers, ratio) > 0 and (steps := _search(source, target)):
                 matches[ratio] = steps
-    return _match_products(powers, matches)
-
-
-def _copies(powers: Dict[Unit, int], ratio: Unit) -> int:
-    return min(powers.get(f, 0) // p for f, p in ratio.factors.items())
-
-
-def _match_products(powers: Dict[Unit, int], matches: dict[Unit, Path]) -> Path | None:
-    if not any(powers.values()):
-        return []
-
-    available = {r: path for r, path in matches.items() if _copies(powers, r) > 0}
-    options = {
-        f: [r for r in available if f in r.factors] for f, p in powers.items() if p
-    }
-    for f, ratios in options.items():
-        if not ratios or powers[f] % gcd(*(r.factors[f] for r in ratios)):
-            return None
-
-    # Reserve scarce factors first. If only one product contains this
-    # factor, it must cover the entire power. Otherwise seven edges may
-    # need two squares and a cube instead of three squares.
-    factor = min(options, key=lambda f: len(options[f]))
-    for ratio in options[factor]:
-        steps = available.pop(ratio)
-        maximum = _copies(powers, ratio)
-        minimum = 1 if any(factor in r.factors for r in available) else maximum
-        for count in range(maximum, minimum - 1, -1):
-            remainder = powers.copy()
-            for f, p in ratio.factors.items():
-                remainder[f] -= count * p
-            tail = _match_products(remainder, available)
-            if tail is not None:
-                return [scale.interval(count) for scale in steps] + tail
-    return None
+    products = match_products(powers, matches)
+    if products is None:
+        return None
+    return [step.interval(count) for r, count in products for step in matches[r]]
 
 
 def _combine_ratios(path: Path) -> Path:
@@ -428,32 +413,35 @@ def _simpler_definition(unit: Unit) -> Unit | None:
         candidate = queue.popleft()
         if largest_factor(candidate) < size:
             return candidate
-        for neighbor in sorted(_ratios[candidate], key=largest_factor):
+        for neighbor in sorted(_ratios.get(candidate, {}), key=largest_factor):
             if neighbor not in visited:
                 visited.add(neighbor)
                 queue.append(neighbor)
     return None
 
 
-@functools.lru_cache(maxsize=None)
-def _find_path(start: Unit, end: Unit) -> Path:
-    if start is end:
-        return [_Affine()]
+def _product_path(left: Factors, right: Factors) -> Path:
+    start, end = known_product(left), known_product(right)
+    if start is not None and end is not None and (direct := _search(start, end)):
+        return direct
 
-    path = _search(start, end)
-    if path:
-        return path
-
-    exponent, start, end = _reduce_dimension(start, end)
-    if exponent == 1:
+    reduced = roots(left, right)
+    if reduced is None:
         return []
-
+    exponent, start, end = reduced
     # An unrelated scale may overflow at this power even when the
     # requested conversion is representable.
     return [ratio.interval(exponent) for ratio in _search(start, end)]
 
 
 def _search(start: Unit, end: Unit) -> Path:
+    if start not in _ratios or end not in _ratios:
+        return []
+    return _find_path(start, end)
+
+
+@functools.lru_cache(maxsize=None)
+def _find_path(start: Unit, end: Unit) -> Path:
     # Prefer a chain of exact definitions over a rounded shortcut.
     for exact in (True, False):
         queue: deque[Tuple[Unit, Path]] = deque([(start, [])])
@@ -470,24 +458,3 @@ def _search(start: Unit, end: Unit) -> Path:
                 queue.append((neighbor, steps))
 
     return []
-
-
-def _reduce_dimension(start: Unit, end: Unit) -> Tuple[int, Unit, Unit]:
-    """Reduce the dimension of the given units to their lowest common exponents"""
-    assert start.dimension is end.dimension, (
-        f"{start} ({start.dimension}) and {end} ({end.dimension}) measure "
-        "different dimensions"
-    )
-
-    if start.dimension is Number:
-        return 1, start, end
-
-    exponent = gcd(*start.dimension.exponents)
-
-    try:
-        start_root = start.root(exponent)
-        end_root = end.root(exponent)
-    except FractionalDimensionError:
-        return 1, start, end
-
-    return exponent, start_root, end_root
