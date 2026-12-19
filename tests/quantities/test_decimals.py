@@ -1,4 +1,11 @@
-from decimal import Decimal, DivisionByZero, FloatOperation, localcontext
+from decimal import (
+    Decimal,
+    DivisionByZero,
+    FloatOperation,
+    Inexact,
+    InvalidOperation,
+    localcontext,
+)
 from fractions import Fraction
 from math import ldexp
 
@@ -81,6 +88,60 @@ def test_decimal_and_float_arithmetic_uses_the_same_reading_as_comparison() -> N
 def test_float_arithmetic_in_one_unit_uses_decimal_readings() -> None:
     assert (0.1 * Meter + 0.2 * Meter).magnitude == 0.3
     assert (0.3 * Meter - 0.2 * Meter).magnitude == 0.1
+
+
+@pytest.mark.parametrize(
+    "distance, factor",
+    [(Decimal("-0.00"), Decimal("3.0")), (Decimal("-0.00"), 3), (0, Decimal("-3.0"))],
+)
+def test_decimal_scaling_preserves_the_sign_and_places_of_zero(
+    distance: Decimal | int, factor: Decimal | int
+) -> None:
+    length = distance * Meter
+    product = (length * factor).magnitude
+    quotient = (length / factor).magnitude
+
+    assert type(product) is Decimal
+    assert type(quotient) is Decimal
+    assert product.as_tuple() == (Decimal(distance) * Decimal(factor)).as_tuple()
+    assert quotient.as_tuple() == (Decimal(distance) / Decimal(factor)).as_tuple()
+
+
+def test_zero_times_infinity_preserves_decimal_error_details() -> None:
+    with localcontext() as context:
+        context.traps[InvalidOperation] = True
+        with pytest.raises(InvalidOperation) as native:
+            _ = Decimal(0) * Decimal("Infinity")
+        with pytest.raises(InvalidOperation) as scaled:
+            _ = (0 * Meter) * Decimal("Infinity")
+
+    assert scaled.value.args == native.value.args
+
+
+def test_decimal_division_respects_the_inexact_trap() -> None:
+    length = Decimal(1) * Meter
+    with localcontext() as context:
+        context.traps[Inexact] = True
+        with pytest.raises(Inexact):
+            _ = length / 3
+
+
+def test_decimal_scaling_uses_the_value_before_subclass_rounding() -> None:
+    class Rounded(Decimal):
+        def __mul__(self, other: Decimal | int) -> Decimal:
+            return round(super().__mul__(other), 0)
+
+        def __truediv__(self, other: Decimal | int) -> Decimal:
+            return round(super().__truediv__(other), 0)
+
+    distance = Rounded("1.2")
+    length = Meter * distance
+
+    with localcontext():
+        assert distance * 2 == 2
+        assert distance / 2 == 1
+    assert (length * 2).magnitude == Decimal("2.4")
+    assert (length / 2).magnitude == Decimal("0.6")
 
 
 def test_decimal_scaling_uses_the_reading_of_the_float_factor() -> None:
