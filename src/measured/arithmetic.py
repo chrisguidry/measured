@@ -125,89 +125,134 @@ def _reading(value: Numeric) -> Fraction:
     return Fraction(*_float_ratio(value))
 
 
-def _decimal_bounds(places: int) -> tuple[int, int, float, float]:
+_Bounds = tuple[int, int, float, float]
+
+
+def _decimal_bounds(places: int, bits: int) -> _Bounds:
     power = 10**places
     # A floating cube root can round down just below an integer.
     limit = int(power ** (1 / 3))
     if (limit + 1) ** 3 <= power:
         limit += 1
     assert limit**3 <= power < (limit + 1) ** 3
-    return power, limit, 0.5 / limit, 0.5 * limit
+    limit = min(limit, isqrt((1 << bits) // 2))
+    return power, limit, 0.5 / limit, 0.5 * limit / (1 << bits)
 
 
-# Fixed-point spellings have at most 17 significant digits, preceded
-# by at most three fractional zeros before scientific notation starts.
-_FIXED_BOUNDS = tuple(_decimal_bounds(i) for i in range(21))
+def _decimal_grid(
+    bits: int,
+) -> tuple[float, int, _Bounds, _Bounds, int, int, int, int, int, int]:
+    # At this spacing, one step is 2**-bits. Choose the last decimal
+    # place where one step is still narrower than a decimal interval.
+    places = len(str(1 << bits)) - 1
+    fives = 5**places
+    shift = bits - places
+    half = 1 << (shift - 1)
+    radius = fives // 2
+    return (
+        float(1 << bits),
+        (1 << (bits // 2 + 1)) - 1,
+        _decimal_bounds(places, bits),
+        _decimal_bounds(places + 1, bits),
+        fives,
+        shift,
+        half,
+        (1 << shift) - 1,
+        half - radius,
+        half + radius,
+    )
+
+
+_DECIMAL_GRIDS = {1 / (1 << bits): _decimal_grid(bits) for bits in range(1, 67)}
 
 
 def _float_ratio(value: float) -> tuple[int, int]:
-    # A float annotation accepts ints, which lack is_integer() on Python 3.11.
-    assert isinstance(value, float)
-    # Decimal rendering loses relative precision at the subnormal boundary.
-    if value.is_integer() or (magnitude := abs(value)) < float_info.min:
+    if type(value) is not float or not 1e-4 <= (magnitude := abs(value)) < 2.0**52:
+        # Decimal rendering loses precision at the subnormal boundary.
+        assert isinstance(value, float)
+        if value.is_integer() or abs(value) < float_info.min:
+            return value.as_integer_ratio()
+        return _general_float_ratio(value)
+
+    # The same bound as in _add_floats covers halves through eighths.
+    scaled = float(value * _FRACTION_SCALE)
+    if (
+        scaled.is_integer()
+        and magnitude < 2.0**14
+        and scaled / _FRACTION_SCALE == value
+    ):
+        return int(scaled), _FRACTION_DENOMINATOR
+
+    grid = _DECIMAL_GRIDS[ulp(value)]
+    scale, dyadic_mask, coarse, fine, fives, shift, half, mask, low, high = grid
+    significand = int(value * scale)
+    # With spacing 2**-bits, a binary denominator 2**b qualifies when
+    # 2*b < bits. Reducing significand / 2**bits cancels one factor of
+    # two for each trailing zero.
+    if (significand & dyadic_mask) == 0:
         return value.as_integer_ratio()
 
-    # Only built-in floats guarantee this spelling. Subclasses can
-    # customize str(), so let Decimal interpret their readings.
-    text = str(value)
-    if type(value) is float and isfinite(value) and "e" not in text:
-        whole, _, tail = text.partition(".")
-        places = len(tail)
-        # For d = 10**places, d² × ulp(value) < 10**(len(whole) + 2*places) / 2**52.
-        # Below one, d < sqrt(steps), so d × limit < steps without computing either.
-        if len(whole) + 2 * places <= float_info.dig:
-            return int(whole + tail), 10**places
-
-        # Fixed-point readings are at least 1e-4 in magnitude, so the
-        # step is at least 2**-66. An exact binary denominator satisfying
-        # 2d² ≤ 1/step is a power of two no larger than 2**32. Check those
-        # readings even when their denominators exceed the cube bound.
-        if float(value * 2.0**32).is_integer():
-            numerator, denominator = value.as_integer_ratio()
-            # For reduced n/d, 1/step = d × 2**(mant_dig - n.bit_length()).
-            if numerator.bit_length() + denominator.bit_length() <= float_info.mant_dig:
-                return numerator, denominator
-
-        power, limit, cutoff, half_limit = _FIXED_BOUNDS[places]
-        step = ulp(value)
-        previous = _previous_remainder(magnitude, 1.0, cutoff, half_limit * step)
-        if previous is None:
-            return int(whole + tail), power
-
-        # For a match, q × previous + q′ × remainder = 1. A small
-        # remainder often lets us recover q directly. The reciprocal can
-        # round to a neighbor, so verify both bounds and the reading.
-        q = round(1.0 / previous)
-        p = round(value * q)
-        if p / q == value and q <= limit and 2 * q * q * step <= 1:
-            return p, q
-
-        decimal = int(whole + tail), power
-        numerator, denominator = value.as_integer_ratio()
-        # The denominator divides 1/step, so it can certify the bound
-        # 2 × limit² ≤ 1/step without calculating the square root.
-        if denominator < 2 * limit * limit:
-            limit = min(limit, isqrt(ulp(value).as_integer_ratio()[1] // 2))
+    # value * 10**places = product / 2**shift. After adding half
+    # the denominator, the low bits must be within fives/2 of the
+    # center for the nearest decimal to round back to this float.
+    product = significand * fives
+    rounded = product + half
+    if low <= (rounded & mask) <= high:
+        digits = rounded >> shift
+        power, limit, cutoff, tolerance = coarse
+        # With at most 19 decimal places, five trailing zeros leave at
+        # most 14. The cube bound requires q < 10**5. The denominator
+        # d < 1/(10**5 * step) puts any other p/q more than a step
+        # away, since the gap is at least 1/(d*q).
+        if digits % 100_000 == 0:
+            return digits, power
     else:
-        reading = Decimal(text)
-        decimal = reading.as_integer_ratio()
-        places = -int(reading.as_tuple().exponent)
-        steps = ulp(value).as_integer_ratio()[1]
-        limit = isqrt(steps // 2)
-        # A different fraction is at least 1/(decimal denominator × limit)
-        # away. Skip the search when that exceeds one float step.
-        if decimal[1] * limit < steps:
-            return decimal
-        numerator, denominator = value.as_integer_ratio()
-        if denominator <= limit:
-            return numerator, denominator
-        limit = min(limit, 10 ** ((places + 2) // 3))
+        # One more decimal place always works. A tie between decimal
+        # spellings selects the even one, as in the shortest float repr.
+        rounded = 10 * product + half
+        digits = rounded >> shift
+        if (rounded & mask) == 0:
+            digits &= ~1
+        power, limit, cutoff, tolerance = fine
 
-        # Use the integer ratio to avoid invoking subclass arithmetic.
-        # Scaling the remainders by d gives d × limit × step/2 ≤ limit/2.
-        cutoff = denominator // (2 * limit)
-        if _previous_remainder(numerator, denominator, cutoff, limit // 2) is None:
-            return decimal
+    previous = _previous_remainder(magnitude, 1.0, cutoff, tolerance)
+    if previous is None:
+        return digits, power
+
+    # q * previous + q' * remainder = 1. Verify the reciprocal since
+    # it can round to a neighbor.
+    q = round(1.0 / previous)
+    p = round(value * q)
+    if q <= limit and p / q == value:
+        # A different decimal with denominator d is at least 1/(d*q)
+        # away. If 1/step >= q**4, then d >= q**3 even after trimming
+        # trailing zeros. Otherwise verify against the shortest spelling.
+        if digits % 10 or q**4 <= scale:
+            return p, q
+    return _general_float_ratio(value)
+
+
+def _general_float_ratio(value: float) -> tuple[int, int]:
+    # Subclasses can customize str(), so let Decimal interpret their readings.
+    reading = Decimal(str(value))
+    decimal = reading.as_integer_ratio()
+    places = -int(reading.as_tuple().exponent)
+    steps = ulp(value).as_integer_ratio()[1]
+    limit = isqrt(steps // 2)
+    # A different fraction is at least 1/(decimal denominator × limit)
+    # away. Skip the search when that exceeds one float step.
+    if decimal[1] * limit < steps:
+        return decimal
+    numerator, denominator = value.as_integer_ratio()
+    if denominator <= limit:
+        return numerator, denominator
+    limit = min(limit, 10 ** ((places + 2) // 3))
+
+    # Use the integer ratio to avoid invoking subclass arithmetic.
+    # Scaling the remainders by d gives d × limit × step/2 ≤ limit/2.
+    cutoff = denominator // (2 * limit)
+    if _previous_remainder(numerator, denominator, cutoff, limit // 2) is None:
+        return decimal
 
     # Fractions with denominators at most d differ by at least 1/d².
     # Require another factor of d in decimal precision to distinguish
@@ -333,7 +378,8 @@ class _Affine(NamedTuple):
 _IDENTITY = _Affine()
 _DECIMAL_SCALE = 10_000.0
 _DECIMAL_DENOMINATOR = int(_DECIMAL_SCALE)
-_FRACTION_SCALE = float(lcm(*range(1, 9)))
+_FRACTION_DENOMINATOR = lcm(*range(1, 9))
+_FRACTION_SCALE = float(_FRACTION_DENOMINATOR)
 
 
 def _scaled_decimal(value: float) -> float | None:
