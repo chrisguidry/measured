@@ -2,14 +2,14 @@
 
 from decimal import Decimal, Inexact, Rounded, localcontext
 from fractions import Fraction
-from math import copysign, ulp
+from math import copysign, inf, isnan, ulp
 from sys import float_info
 
 import pytest
 from hypothesis import example, given
 from hypothesis.strategies import floats, integers
 
-from measured import Quantity, Unit, conversions
+from measured import Prefix, Quantity, Unit, conversions
 from measured.hypothesis import base_units
 from measured.si import Celsius, Hertz, Kilo, Meter, Milli, Minute, Second
 from measured.us import Fahrenheit, Foot, Inch
@@ -174,6 +174,20 @@ def test_addition_preserves_digits_near_rounding_boundaries(
 ) -> None:
     assert (a * Meter + b * Meter).magnitude == expected
     assert (a * Meter - (-b) * Meter).magnitude == expected
+
+
+def test_an_approximate_prefix_keeps_binary_float_arithmetic() -> None:
+    unit = Prefix(10, 0.5) * Meter
+
+    assert (0.1 * unit + 0.2 * unit).magnitude == 0.1 + 0.2
+    assert (0.3 * unit - 0.2 * unit).magnitude == 0.3 - 0.2
+
+
+def test_infinite_readings_in_one_unit() -> None:
+    length = inf * Meter
+
+    assert (length + length).magnitude == inf
+    assert isnan((length - length).magnitude)
 
 
 def test_adding_negative_zeroes_gives_positive_zero() -> None:
