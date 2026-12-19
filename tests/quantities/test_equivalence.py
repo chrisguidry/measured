@@ -5,7 +5,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis.strategies import integers
 
-from measured import Unit
+from measured import Length, Unit, conversions
 from measured.iec import Bit, Gibi, Shannon
 from measured.si import Giga, Hour, Liter, Meter, Micro, Milli, Minute, Second
 from measured.us import Foot, Gallon, Inch, Pint, Quart
@@ -117,6 +117,13 @@ def test_subnormal_magnitudes_remain_nonzero() -> None:
     assert 0 * Second < smallest < 1e-308 * Second
 
 
+def test_an_infinite_zero_point_overflows() -> None:
+    scale = Length.unit("infinite offset", "infinite-offset")
+
+    with pytest.raises(OverflowError):
+        conversions.translate(scale, inf * Meter)
+
+
 def test_decimal_digits_beyond_float_precision_still_count() -> None:
     just_over_a_foot = Decimal("0.30480000000000000000001") * Meter
 
@@ -163,6 +170,20 @@ def test_long_decimal_reading_keeps_all_its_digits() -> None:
 @given(numerator=integers(-1000, 1000), denominator=integers(1, 1000))
 @example(numerator=-610, denominator=987)
 def test_scaling_by_a_fraction_recovers_whole_meters(
+    numerator: int, denominator: int
+) -> None:
+    length = Decimal(denominator) * Meter
+
+    assert (length * (numerator / denominator)).magnitude == numerator
+
+
+# For |p| ≤ 40 a float step at p/q is at most 40 × 2⁻⁵²/q < 10⁻¹⁴/q.
+# A distinct decimal needs at least 15 places, enough for q³ ≤ 10¹⁵.
+@given(numerator=integers(-40, 40), denominator=integers(10_001, 100_000))
+# These fractions differ from their floats by 49,459 / 99,855 of a step.
+@example(numerator=-698_986, denominator=99_855)
+@example(numerator=698_986, denominator=99_855)
+def test_scaling_recovers_whole_meters_with_large_denominators(
     numerator: int, denominator: int
 ) -> None:
     length = Decimal(denominator) * Meter

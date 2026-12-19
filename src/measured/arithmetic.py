@@ -120,11 +120,18 @@ def _reading(value: Numeric) -> Fraction:
     ):
         return Fraction(value)
 
-    # Fractions with denominators at most d differ by at least 1/d².
-    # Require another factor of d in decimal precision to distinguish
-    # recurring fractions from coincidental matches to long decimals.
-    reading = Decimal(str(value))
-    decimal = Fraction(reading)
+    # Only built-in floats guarantee this spelling. Subclasses can
+    # customize str(), so let Decimal interpret their readings.
+    text = str(value)
+    if type(value) is float and isfinite(value) and "e" not in text:
+        whole, _, tail = text.partition(".")
+        places = len(tail)
+        decimal = Fraction(int(whole + tail), 10**places)
+    else:
+        reading = Decimal(text)
+        decimal = Fraction(reading)
+        places = -int(reading.as_tuple().exponent)
+
     steps = ulp(value).as_integer_ratio()[1]
     limit = isqrt(steps // 2)
     # A different fraction is at least 1/(decimal denominator × limit)
@@ -138,14 +145,30 @@ def _reading(value: Numeric) -> Fraction:
     if denominator <= limit:
         return Fraction(numerator, denominator)
 
-    # Round the cube root of the precision up to a power of ten for
-    # the search, then check the exact bound on the one candidate.
-    places = -int(reading.as_tuple().exponent)
+    # Fractions with denominators at most d differ by at least 1/d².
+    # Require another factor of d in decimal precision to distinguish
+    # recurring fractions from coincidental matches to long decimals.
+    # Round the cube root up for the search and check the exact bound below.
     limit = min(limit, 10 ** ((places + 2) // 3))
+    if not _may_round(numerator, denominator, limit):
+        return decimal
     p, q = _last_convergent(numerator, denominator, limit)
     if p / q == value and q**3 <= 10**places:
         return Fraction(p, q)
     return decimal
+
+
+def _may_round(n: int, d: int, limit: int) -> bool:
+    # Euclid's remainders are the errors |nq - dp| of successive convergents,
+    # even for negative n since Python uses floor division. If p/q rounds
+    # to n/d, its error r ≤ dq/(2 steps) ≤ d/(4 limit) and r ≤ limit/2
+    # since d ≤ steps. For the previous convergent, q r′ + q′ r = d, so
+    # r′ ≥ d/q - r > d/(2 limit). The first remainder at or below that
+    # cutoff must therefore be r if a match exists.
+    cutoff = d // (2 * limit)
+    while d > cutoff:
+        n, d = d, n % d
+    return d <= limit // 2
 
 
 def _last_convergent(n: int, d: int, limit: int) -> tuple[int, int]:
