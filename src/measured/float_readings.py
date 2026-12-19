@@ -1,7 +1,7 @@
 """Interpret float readings as ratios of integers."""
 
 from decimal import Decimal
-from math import isqrt, nextafter, ulp
+from math import frexp, isqrt, nextafter, ulp
 from sys import float_info
 
 _DECIMAL_SCALE = 10_000.0
@@ -23,8 +23,7 @@ def _scaled_decimal(value: float) -> float | None:
 _Bounds = tuple[int, int, float, float]
 
 
-def _decimal_bounds(places: int, steps: int) -> _Bounds:
-    power = 10**places
+def _decimal_bounds(power: int, steps: int) -> _Bounds:
     # A floating cube root can round down just below an integer.
     limit = int(power ** (1 / 3))
     if (limit + 1) ** 3 <= power:
@@ -43,7 +42,6 @@ class _DecimalGrid:
     """The two decimal precisions to try for a given float spacing."""
 
     __slots__ = (
-        "scale",
         "dyadic_mask",
         "coarse",
         "fine",
@@ -52,39 +50,51 @@ class _DecimalGrid:
         "shift",
         "half",
         "remainder_mask",
-        "low",
-        "high",
+        "radius",
     )
 
-    def __init__(self, bits: int) -> None:
+    def __init__(self, bits: int, powers: tuple[int, ...]) -> None:
         steps = 1 << bits
-        self.scale = float(steps)
         self.dyadic_mask = (1 << (bits // 2 + 1)) - 1
 
         # At this precision a decimal interval is wider than one float
         # step. With one more decimal place it is narrower, so at least
         # one decimal will round to the reading.
         places = len(str(steps)) - 1
-        self.coarse = _decimal_bounds(places, steps)
-        self.fine = _decimal_bounds(places + 1, steps)
-        self.short_scale = 10 ** ((places + 3) // 4)
+        self.coarse = _decimal_bounds(powers[places], steps)
+        self.fine = _decimal_bounds(powers[places + 1], steps)
+        self.short_scale = powers[(places + 3) // 4]
         self.fives = 5**places
         self.shift = bits - places
         self.half = 1 << (self.shift - 1)
         self.remainder_mask = (1 << self.shift) - 1
-        radius = self.fives // 2
-        self.low = self.half - radius
-        self.high = self.half + radius
+        self.radius = self.fives // 2
 
 
 # Below 2**-52, steps >= 2**105. A nonzero p/q with 2*q**2 <= steps
 # lies at least 2**53 steps from zero, beyond any 53-bit significand.
 # At 2**-52 itself the downward step is smaller and the dyadic test
 # fails, so leave decimal rounding at that endpoint to the general path.
-_DECIMAL_GRIDS = {1 / (1 << bits): _DecimalGrid(bits) for bits in range(1, 105)}
+def _decimal_grids() -> tuple[_DecimalGrid, ...]:
+    max_bits = 104
+    # Adjacent grids share powers up to the first one above 2**max_bits.
+    max_places = len(str(1 << max_bits))
+    powers = tuple(10**n for n in range(max_places + 1))
+    return tuple(_DecimalGrid(bits, powers) for bits in range(1, max_bits + 1))
+
+
+_DECIMAL_GRIDS = _decimal_grids()
 
 
 def _float_ratio(value: float) -> tuple[int, int]:
+    """Interpret a finite reading as a possibly unreduced ratio.
+
+    Use the shortest decimal unless a simple fraction p/q rounds to the
+    reading. Require 2q² × ulp(value) ≤ 1 to keep eligible fractions at
+    least two steps apart. For a decimal with k places, require q³ ≤ 10**k
+    to avoid coincidental matches. An exact binary ratio needs only the
+    spacing test. Integers and subnormals always retain their exact values.
+    """
     if type(value) is not float:
         return _general_float_ratio(value)
     if value.is_integer():
@@ -92,21 +102,26 @@ def _float_ratio(value: float) -> tuple[int, int]:
     if not 2.0**-52 < (magnitude := abs(value)) < 2.0**52:
         return _general_float_ratio(value)
 
-    grid = _DECIMAL_GRIDS[ulp(value)]
-    significand = int(value * grid.scale)
+    # frexp gives value = fraction * 2**exponent, with 53 significant
+    # bits in the fraction. Each float step is 2**(exponent - 53),
+    # so bits = 53 - exponent and the first grid has bits = 1.
+    fraction, exponent = frexp(value)
+    grid = _DECIMAL_GRIDS[52 - exponent]
+    significand = int(fraction * 2.0**53)
     # With spacing 2**-bits, a binary denominator 2**b qualifies when
     # 2*b < bits. Reducing significand / 2**bits cancels one factor of
     # two for each trailing zero.
     if (significand & grid.dyadic_mask) == 0:
         return value.as_integer_ratio()
 
-    # value * 10**places = product / 2**shift. Adding half the
-    # denominator rounds to the nearest integer. One float step changes
-    # product by 5**places, so the remainder must be within half that
-    # distance of the center for the decimal to round back to value.
+    # value * 10**places = product / 2**shift. A decimal rounds to
+    # value if product lies within half a float step of a multiple of
+    # 2**shift. A step spans 5**places integers, an odd width. Shift
+    # the interval [-radius, radius] to [0, 5**places) so one comparison
+    # tests both bounds and the quotient gives the matching decimal.
     product = significand * grid.fives
-    rounded = product + grid.half
-    if grid.low <= (rounded & grid.remainder_mask) <= grid.high:
+    rounded = product + grid.radius
+    if (rounded & grid.remainder_mask) < grid.fives:
         digits = rounded >> grid.shift
         power, limit, cutoff, tolerance = grid.coarse
         # With k trailing zeros and 4k >= places, the decimal denominator
@@ -135,7 +150,7 @@ def _float_ratio(value: float) -> tuple[int, int]:
         # A different decimal with denominator d is at least 1/(d*q)
         # away. If 1/step >= q**4, then d >= q**3 even after trimming
         # trailing zeros. Otherwise verify against the shortest spelling.
-        if digits % 10 or q**4 <= grid.scale:
+        if digits % 10 or q**4 <= 1 << (53 - exponent):
             return p, q
     return _general_float_ratio(value)
 
