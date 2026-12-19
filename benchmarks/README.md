@@ -88,6 +88,15 @@ The checks use `math.fsum` for addition and summation. When readings
 cancel, a small rounding error can be large relative to the result, so
 the checks allow an absolute error of one float step at 100 per input.
 
+To measure the first operation on each input, compare
+`--lists --case list_add_varied_1000 --case list_add_varied_fresh_1000`.
+The first case reuses the inputs from validation. The second rebuilds
+both inputs on every timed call from the same precomputed floats. This
+includes copying the native lists, constructing individual quantities
+for `measured` and `baseline`, or building columns for `column`.
+Use `_varied_fresh` with `add`, `convert` or `sum` at any of the three sizes.
+Unit conversion plans stay warm in both cases.
+
 | Case | Python floats | List of quantities | Column |
 | --- | --- | --- | --- |
 | `construct` | Copy the list of floats | `[v * Meter for v in values]` | `values * Meter` |
