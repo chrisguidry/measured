@@ -82,6 +82,7 @@ def test_saving_and_reading_quantities(session: Session) -> None:
     second = Measurement(id=2, temperature=350 * Fahrenheit, area=22.47 * Inch**2)
     session.add_all([first, second])
     session.flush()
+    session.expire_all()
 
     saved = set(session.query(Measurement))
 

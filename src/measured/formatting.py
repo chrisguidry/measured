@@ -101,9 +101,9 @@ def dimension_str(dimension: "Dimension") -> str:
 
     return (
         "⋅".join(
-            f"{fundamental.symbol}{superscript(dimension.exponents[i])}"
-            for i, fundamental in enumerate(dimension._fundamental)
-            if dimension.exponents[i] != 0
+            f"{fundamental.symbol}{superscript(power)}"
+            for fundamental, power in zip(dimension._fundamental, dimension.exponents)
+            if power != 0
         )
         or "?"
     )
@@ -133,12 +133,12 @@ def dimension_mathml(dimension: "Dimension") -> str:
                 "<msup>"
                 f"<mi>{dimension.symbol}</mi>"
                 "<mn>"
-                f"{numerator.exponents[i] if numerator.exponents[i] != 1 else ''}"
+                f"{power if power != 1 else ''}"
                 "</mn>"
                 "</msup>"
             )
-            for i, dimension in enumerate(dimension._fundamental)
-            if numerator.exponents[i] != 0
+            for dimension, power in zip(dimension._fundamental, numerator.exponents)
+            if power != 0
         )
         or "<mi>1</mi>"
     )
@@ -148,12 +148,12 @@ def dimension_mathml(dimension: "Dimension") -> str:
             "<msup>"
             f"<mi>{dimension.symbol}</mi>"
             "<mn>"
-            f"{denominator.exponents[i] if denominator.exponents[i] != 1 else ''}"
+            f"{power if power != 1 else ''}"
             "</mn>"
             "</msup>"
         )
-        for i, dimension in enumerate(dimension._fundamental)
-        if denominator.exponents[i] != 0
+        for dimension, power in zip(dimension._fundamental, denominator.exponents)
+        if power != 0
     )
 
     if n and not d:
@@ -206,7 +206,7 @@ def unit_repr(unit: "Unit") -> str:
     return (
         "Unit("
         f"prefix={unit.prefix!r}, "
-        f"factors={unit.factors!r}, "
+        f"factors={unit._constructor_factors()!r}, "
         f"dimension={unit.dimension!r}, "
         f"name={unit.name!r}, symbol={unit.symbol!r}"
         ")"

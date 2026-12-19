@@ -13,6 +13,7 @@ from typing import (
 
 from . import FractionalDimensionError, formatting
 from .arithmetic import NUMERIC_CLASSES, Numeric, _add, _div, _mul, _pow
+from .immutability import Frozen
 
 if TYPE_CHECKING:  # pragma: no cover
     from pydantic import GetCoreSchemaHandler
@@ -23,7 +24,7 @@ if TYPE_CHECKING:  # pragma: no cover
 Powers = tuple[tuple[int, Numeric], ...]
 
 
-class Prefix:
+class Prefix(Frozen):
     """Prefixes scale a [`Unit`][measured.Unit] up or down by a constant factor.
 
     Prefixes are defined in systems of factors with a common integer base, and
@@ -79,13 +80,20 @@ class Prefix:
     _by_name: ClassVar[Dict[str, "Prefix"]] = {}
     _by_symbol: ClassVar[Dict[str, "Prefix"]] = {}
 
-    # Existing pickles assign _initialized when restoring the saved slots.
-    __slots__ = ("_initialized", "_powers", "base", "exponent", "name", "symbol")
+    _labels: ClassVar[dict["Prefix", tuple[str | None, str | None]]] = {}
+
+    __slots__ = ("_powers", "base", "exponent")
 
     base: int
     exponent: Numeric
-    name: Optional[str]
-    symbol: Optional[str]
+
+    @property
+    def name(self) -> str | None:
+        return self._labels.get(self, (None, None))[0]
+
+    @property
+    def symbol(self) -> str | None:
+        return self._labels.get(self, (None, None))[1]
 
     def __new__(
         cls,
@@ -95,7 +103,7 @@ class Prefix:
         symbol: Optional[str] = None,
     ) -> "Prefix":
         powers = ((base, exponent),) if exponent else ()
-        return cls._from_powers(powers, name, symbol)
+        return cls._from_powers(powers, name, symbol, defining=True)
 
     @classmethod
     def _from_powers(
@@ -103,28 +111,47 @@ class Prefix:
         powers: Powers,
         name: Optional[str] = None,
         symbol: Optional[str] = None,
+        *,
+        defining: bool = False,
     ) -> "Prefix":
         if powers in cls._known:
-            return cls._known[powers]
+            known = cls._known[powers]
+            if not defining and (name or symbol) and known not in cls._labels:
+                known._register(name, symbol)
+            return known
 
-        self = super().__new__(cls)
-        self._powers = powers
-        self.base, self.exponent = powers[0] if powers else (0, 0)
+        base, exponent = powers[0] if powers else (0, 0)
         if len(powers) > 1:
             # Keep the single-base view for display. A logarithm rounds, so it
             # cannot identify the prefix or participate in later arithmetic.
-            self.exponent = math.fsum(
-                float(exponent) * math.log(base, self.base) for base, exponent in powers
+            exponent = math.fsum(
+                float(power) * math.log(factor, base) for factor, power in powers
             )
-        self.name = name
-        self.symbol = symbol
-        cls._known[powers] = self
 
-        if name:
-            cls._by_name[name] = self
-        if symbol:
-            cls._by_symbol[symbol] = self
+        self = super().__new__(cls)
+        object.__setattr__(self, "_powers", powers)
+        object.__setattr__(self, "base", base)
+        object.__setattr__(self, "exponent", exponent)
+        self._register(name, symbol, defining=defining)
+        cls._known[powers] = self
         return self
+
+    def _register(
+        self, name: str | None, symbol: str | None, *, defining: bool = False
+    ) -> None:
+        # Definitions can share a symbol (Deca and Deci both use d).
+        # Loading a pickle must never redirect the current symbol lookup.
+        if not defining:
+            if name and name in self._by_name:
+                raise ValueError(f"A prefix named {name} is already defined")
+            if symbol and symbol in self._by_symbol:
+                raise ValueError(f"A prefix with symbol {symbol} is already defined")
+        if name is not None or symbol is not None:
+            self._labels[self] = name, symbol
+        if name:
+            self._by_name[name] = self
+        if symbol:
+            self._by_symbol[symbol] = self
 
     @classmethod
     def resolve_symbol(cls, symbol: str) -> "Prefix":
@@ -135,6 +162,11 @@ class Prefix:
 
     def __reduce__(self) -> tuple[Callable[..., "Prefix"], tuple[Any, ...]]:
         return self._from_powers, (self._powers, self.name, self.symbol)
+
+    def __setstate__(self, state: tuple[None, dict[str, Any]]) -> None:
+        """Recover labels carried only in saved slots for an unnamed prefix."""
+        if self not in self._labels:
+            self._register(state[1]["name"], state[1]["symbol"])
 
     # JSON support
 

@@ -1,3 +1,4 @@
+import pickle
 from typing import Any
 
 import pytest
@@ -15,6 +16,46 @@ def test_constructing_equal_quantities(unit: Unit) -> None:
     assert quantity.magnitude == 1_000_001
     assert quantity.unit is unit
     assert quantity == Quantity(1_000_001, unit)
+
+
+@pytest.mark.parametrize("field, value", [("magnitude", 7), ("unit", Second)])
+def test_quantity_fields_cannot_be_reassigned(field: str, value: object) -> None:
+    length = 5 * Meter
+    with pytest.raises(AttributeError):
+        setattr(length, field, value)
+
+    assert length == 5 * Meter
+
+
+@pytest.mark.parametrize("field", ["magnitude", "unit"])
+def test_quantity_fields_cannot_be_deleted(field: str) -> None:
+    length = 5 * Meter
+    with pytest.raises(AttributeError):
+        delattr(length, field)
+
+    assert length == 5 * Meter
+
+
+class SavedQuantity:
+    """A quantity pickled with public slots."""
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return object.__new__, (Quantity,), (None, {"magnitude": 5, "unit": Meter})
+
+
+def test_loading_a_quantity_with_public_slots() -> None:
+    restored = pickle.loads(pickle.dumps(SavedQuantity()))
+
+    assert restored.magnitude == 5
+    assert restored.unit is Meter
+
+
+def test_slot_state_cannot_replace_a_live_quantity() -> None:
+    length = 5 * Meter
+    with pytest.raises(AttributeError):
+        length.__setstate__((None, {"magnitude": 8, "unit": Second}))
+
+    assert length == 5 * Meter
 
 
 @given(value=one_of(floats(allow_nan=False, allow_infinity=False), integers()))
@@ -222,9 +263,11 @@ def test_hashing(quantity: Quantity) -> None:
     assert {quantity: "hi"}.get(unequal) is None
 
 
-def test_unprefixed_quantity_has_an_independent_magnitude() -> None:
+def test_unprefixed_quantity_keeps_its_magnitude() -> None:
     original = 5 * Meter
     result = original.unprefixed()
-    result.magnitude = 8
+    with pytest.raises(AttributeError):
+        result.magnitude = 8  # ty: ignore[invalid-assignment] tests immutability
 
     assert original.magnitude == 5
+    assert result.magnitude == 5

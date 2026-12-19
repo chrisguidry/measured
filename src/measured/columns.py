@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import FrozenInstanceError, dataclass
 from decimal import Decimal
 from functools import lru_cache, reduce
 from itertools import islice, starmap
 from math import isfinite, lcm
 from operator import truediv
 from sys import float_info
-from typing import TypeGuard, overload
+from typing import Any, TypeGuard, overload
 
 from measured import NUMERIC_CLASSES, Numeric, Quantity, Unit
 from measured.arithmetic import (
@@ -66,6 +66,8 @@ class Quantities(_ColumnCache, Sequence[Quantity]):
     unit: Unit
 
     def __init__(self, magnitudes: Iterable[Numeric], unit: Unit) -> None:
+        if hasattr(self, "unit"):
+            raise FrozenInstanceError("Cannot reinitialize Quantities")
         if not isinstance(unit, Unit):
             raise TypeError(f"Expected a Unit, got {unit!r}")
         if isinstance(magnitudes, (str, bytes, bytearray)):
@@ -76,6 +78,10 @@ class Quantities(_ColumnCache, Sequence[Quantity]):
                 raise TypeError(f"Expected an int, float or Decimal, got {value!r}")
         object.__setattr__(self, "magnitudes", values)
         object.__setattr__(self, "unit", unit)
+
+    def __setstate__(self, state: list[Any]) -> None:
+        # A frozen dataclass would otherwise restore fields over a live column.
+        self.__init__(*state)
 
     def __len__(self) -> int:
         return len(self.magnitudes)
@@ -92,14 +98,10 @@ class Quantities(_ColumnCache, Sequence[Quantity]):
         return Quantity(self.magnitudes[index], self.unit)
 
     def _floats(self) -> _FloatReadings | None:
-        values = self.magnitudes
         try:
-            readings = self._readings
+            return self._readings
         except AttributeError:
-            pass
-        else:
-            if readings is None or readings.values is values:
-                return readings
+            values = self.magnitudes
         readings = _FloatReadings(values) if _all_floats(values) else None
         object.__setattr__(self, "_readings", readings)
         return readings
