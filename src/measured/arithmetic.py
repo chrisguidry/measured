@@ -191,13 +191,6 @@ def _last_convergent(n: int, d: int, limit: int) -> tuple[int, int]:
         n, d = d, remainder
 
 
-def _round_ratio(numerator: int, denominator: int) -> float | Decimal:
-    try:
-        return numerator / denominator
-    except OverflowError:
-        return _decimal(Fraction(numerator, denominator))
-
-
 class _Affine(NamedTuple):
     scale: Fraction = Fraction(1)
     offset: Fraction = Fraction(0)
@@ -223,7 +216,7 @@ class _Affine(NamedTuple):
             result += self.offset
         return result
 
-    def _apply_float(self, value: float) -> tuple[int, int]:
+    def apply_float(self, value: float) -> tuple[int, int]:
         # Division rounds the final ratio directly, so we can skip
         # reducing each intermediate fraction to lowest terms.
         n, d = _float_ratio(value)
@@ -234,17 +227,30 @@ class _Affine(NamedTuple):
             return n * q + p * d, d * q
         return n, d
 
-    def combine_floats(self, a: float, b: float, subtract: bool) -> float | Decimal:
-        x, dx = _float_ratio(a)
-        y, dy = self._apply_float(b)
+    def combine_ratios(
+        self, left: tuple[int, int], right: tuple[int, int], subtract: bool = False
+    ) -> float | Decimal:
+        x, dx = left
+        y, dy = right
         numerator = x * dy - y * dx if subtract else x * dy + y * dx
-        return _round_ratio(numerator, dx * dy)
+        return self.round_ratio(numerator, dx * dy)
+
+    def round_ratio(self, numerator: int, denominator: int) -> float | Decimal:
+        if not self.decimal:
+            try:
+                return numerator / denominator
+            except OverflowError:
+                pass
+        # PyPy converts integers to decimal through strings. Reduction can
+        # bring the operands below the interpreter's digit limit.
+        return _decimal(Fraction(numerator, denominator))
 
     def convert(self, value: Numeric) -> Numeric:
         if not _finite(value):
             return _mul(value, self.scale.numerator)
-        if type(value) is float and not self.decimal:
-            return _round_ratio(*self._apply_float(value))
+        if type(value) is float:
+            n, d = self.apply_float(value)
+            return self.round_ratio(n, d)
         return self.rounded(self.apply(value), value)
 
     def rounded(self, result: Fraction, *inputs: Numeric) -> Numeric:

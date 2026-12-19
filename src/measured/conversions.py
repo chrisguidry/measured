@@ -17,7 +17,7 @@ from measured import (
     _mul,
     _sub,
 )
-from measured.arithmetic import _Affine, _finite, _reading
+from measured.arithmetic import _Affine, _finite, _float_ratio, _reading
 
 
 class _Scale(NamedTuple):
@@ -161,8 +161,10 @@ def _combine_magnitudes(
     if transform is not None:
         # A converted operand can round to the other operand, losing the
         # entire difference even when it is representable in the result.
-        if type(a) is float and type(b) is float and not transform.decimal:
-            return transform.combine_floats(a, b, subtract)
+        if type(a) is float and type(b) is float:
+            return transform.combine_ratios(
+                _float_ratio(a), transform.apply_float(b), subtract
+            )
         x, y = _reading(a), transform.apply(b)
         return transform.rounded(x - y if subtract else x + y, a, b)
 
