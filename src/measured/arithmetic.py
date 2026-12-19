@@ -328,10 +328,22 @@ def _conversion_ratio(value: Numeric) -> tuple[int, int]:
 _FRACTION_SCALE = float(lcm(*range(1, 9)))
 
 
+def _addend_count(value: float) -> int | float | None:
+    # A miss here can require finding two ratios, so try the nearest count
+    # even when multiplication falls short (0.0003 * 10_000). As in
+    # _scaled_decimal, the bound and exact round trip protect nearby floats.
+    if abs(value) < 2**26:
+        scaled = float(value * _DECIMAL_SCALE)
+        count = scaled if scaled.is_integer() else round(scaled)
+        if count / _DECIMAL_SCALE == value:
+            return count
+    return None
+
+
 def _add_floats(a: float, b: float) -> float | Decimal:
     """Add finite built-in floats in the same unit."""
-    x = _scaled_decimal(a)
-    if x is not None and (y := _scaled_decimal(b)) is not None:
+    x = _addend_count(a)
+    if x is not None and (y := _addend_count(b)) is not None:
         # The sum fits in 53 bits. Exact cancellation yields positive zero.
         return (x + y) / _DECIMAL_SCALE or 0.0
 
