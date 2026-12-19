@@ -242,3 +242,19 @@ def test_binary_fraction_of_a_gibibit_keeps_every_bit(gigabits: int) -> None:
 
     assert size == binary
     assert binary.in_unit(Bit).magnitude == gigabits * 10**9
+
+
+def test_binary_readings_at_the_change_in_float_spacing() -> None:
+    # Just below 1 the step is half as large, so the exact denominator
+    # 2**26 fits the inference bound only on that side.
+    below = 1 - 2**-26
+    above = 1 + 2**-26
+
+    assert below * Meter == Decimal.from_float(below) * Meter
+    assert above * Meter == Decimal(str(above)) * Meter
+
+
+def test_binary_reading_in_scientific_notation_keeps_every_bit() -> None:
+    value = 2**-27
+
+    assert value * Meter == Decimal.from_float(value) * Meter

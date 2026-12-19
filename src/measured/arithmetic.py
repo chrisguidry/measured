@@ -2,6 +2,7 @@
 
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
+from functools import cache
 from math import hypot, isfinite, isqrt, ulp
 from sys import float_info
 from typing import NamedTuple, Union
@@ -125,6 +126,15 @@ def _reading(value: Numeric) -> Fraction:
     return Fraction(*_float_ratio(value))
 
 
+# Only the number of places in a built-in float's fixed-point spelling
+# is cached. No readings or user-defined spellings enter this cache.
+@cache
+def _decimal_bounds(places: int) -> tuple[int, int, int]:
+    # Round the cube root up for the search and check the exact bound below.
+    limit = 10 ** ((places + 2) // 3)
+    return 10**places, limit, 2 * limit * limit
+
+
 def _float_ratio(value: float) -> tuple[int, int]:
     # A float annotation accepts ints, which lack is_integer() on Python 3.11.
     assert isinstance(value, float)
@@ -138,34 +148,43 @@ def _float_ratio(value: float) -> tuple[int, int]:
     if type(value) is float and isfinite(value) and "e" not in text:
         whole, _, tail = text.partition(".")
         places = len(tail)
-        decimal = int(whole + tail), 10**places
+        numerator = int(whole + tail)
         # For d = 10**places, d² × ulp(value) < 10**(len(whole) + 2*places) / 2**52.
         # Below one, d < sqrt(steps), so d × limit < steps without computing either.
         if len(whole) + 2 * places <= float_info.dig:
-            return decimal
+            return numerator, 10**places
+
+        power, limit, threshold = _decimal_bounds(places)
+        decimal = numerator, power
+        numerator, denominator = value.as_integer_ratio()
+        # For reduced n/d, d is a power of two and steps = 1/ulp(value)
+        # is d × 2**(mant_dig - n.bit_length()). Thus 2d² ≤ steps iff
+        # the bit lengths fit. The shortest decimal can omit binary digits.
+        if numerator.bit_length() + denominator.bit_length() <= float_info.mant_dig:
+            return numerator, denominator
+
+        # The cube-root bound already implies 2 × limit² ≤ steps when
+        # it fits the smaller denominator, so we rarely need the square root.
+        if denominator < threshold:
+            limit = min(limit, isqrt(ulp(value).as_integer_ratio()[1] // 2))
     else:
         reading = Decimal(text)
         decimal = reading.as_integer_ratio()
         places = -int(reading.as_tuple().exponent)
-
-    steps = ulp(value).as_integer_ratio()[1]
-    limit = isqrt(steps // 2)
-    # A different fraction is at least 1/(decimal denominator × limit)
-    # away. Skip the search when that exceeds one float step.
-    if decimal[1] * limit < steps:
-        return decimal
-
-    # An exact binary fraction within the bound needs no inference.
-    # Its shortest decimal can omit digits, as with gigabits in gibibits.
-    numerator, denominator = value.as_integer_ratio()
-    if denominator <= limit:
-        return numerator, denominator
+        steps = ulp(value).as_integer_ratio()[1]
+        limit = isqrt(steps // 2)
+        # A different fraction is at least 1/(decimal denominator × limit)
+        # away. Skip the search when that exceeds one float step.
+        if decimal[1] * limit < steps:
+            return decimal
+        numerator, denominator = value.as_integer_ratio()
+        if denominator <= limit:
+            return numerator, denominator
+        limit = min(limit, 10 ** ((places + 2) // 3))
 
     # Fractions with denominators at most d differ by at least 1/d².
     # Require another factor of d in decimal precision to distinguish
     # recurring fractions from coincidental matches to long decimals.
-    # Round the cube root up for the search and check the exact bound below.
-    limit = min(limit, 10 ** ((places + 2) // 3))
     if not _may_round(numerator, denominator, limit):
         return decimal
     p, q = _last_convergent(numerator, denominator, limit)
