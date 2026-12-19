@@ -1,6 +1,6 @@
 """Scalar arithmetic for quantity magnitudes and unit scales."""
 
-from decimal import ROUND_HALF_EVEN, Decimal, localcontext
+from decimal import ROUND_HALF_EVEN, Decimal, getcontext, localcontext
 from fractions import Fraction
 from math import gcd, hypot, isfinite, isqrt, lcm, ulp
 from sys import float_info
@@ -17,19 +17,53 @@ NUMERIC_CLASSES = (int, float, Decimal)
 Numeric = Union[int, float, Decimal]
 
 
-def _mixed_readings(left: Numeric, right: Numeric) -> bool:
-    """Given a Decimal operand, does the other supply a float for exact arithmetic?"""
-    return (
-        (isinstance(left, float) or isinstance(right, float))
-        and _finite(left)
-        and _finite(right)
-    )
+def _coefficient(value: Decimal) -> tuple[int, int]:
+    # Expanding 1e-500000 into a ratio would allocate a 500001-digit integer.
+    sign, digits, exponent = value.as_tuple()
+    return int(Decimal((sign, digits, 0))), int(exponent)
 
 
-def _reading_ratio(value: Numeric) -> tuple[int, int]:
-    if isinstance(value, float):
-        return _float_ratio(value)
-    return value.as_integer_ratio()
+def _mixed_decimal(left: Numeric, right: Numeric, divide: bool) -> Decimal:
+    # Use the float exponent range as a cutoff for expanding powers of ten.
+    # Subclasses can supply their own ratios, so keep calling their methods.
+    exponent = 0
+    if (
+        isinstance(left, Decimal)
+        and isinstance(right, float)
+        and left.is_finite()
+        and isfinite(right)
+    ):
+        if (
+            type(left) is Decimal
+            and abs(left.adjusted()) > float_info.max_10_exp
+            and type(right) is float
+        ):
+            left, exponent = _coefficient(left)
+        x, dx = left.as_integer_ratio()
+        y, dy = _float_ratio(right)
+    elif (
+        isinstance(left, float)
+        and isinstance(right, Decimal)
+        and isfinite(left)
+        and right.is_finite()
+    ):
+        x, dx = _float_ratio(left)
+        if (
+            type(right) is Decimal
+            and abs(right.adjusted()) > float_info.max_10_exp
+            and type(left) is float
+        ):
+            right, exponent = _coefficient(right)
+            if divide:
+                exponent = -exponent
+        y, dy = right.as_integer_ratio()
+    elif divide:
+        return Decimal(left) / Decimal(right)
+    else:
+        return Decimal(left) * Decimal(right)
+    if divide:
+        return _decimal_ratio(x * dy, dx * y, exponent)
+    return _decimal_ratio(x * y, dx * dy, exponent)
 
 
 def _decimal(value: Fraction) -> Decimal:
@@ -48,11 +82,26 @@ def _sub(left: Numeric, right: Numeric) -> Numeric:
     return left - right
 
 
-def _decimal_ratio(numerator: int, denominator: int) -> Decimal:
+def _decimal_ratio(numerator: int, denominator: int, exponent: int) -> Decimal:
     if type(numerator) is not int or type(denominator) is not int or not denominator:
         # Let Fraction validate subclass ratios. A nonzero float subclass
         # can render as zero and leave us with a zero denominator.
         return _decimal(Fraction(numerator, denominator))
+
+    if exponent < 0:
+        # A float can contribute at most 1074 bits. A smaller numerator
+        # can cancel at most one factor of two or five per bit.
+        places = min(
+            -exponent, numerator.bit_length(), float_info.mant_dig - float_info.min_exp
+        )
+        denominator *= 10**places
+        exponent += places
+    elif exponent > 0:
+        # Three bits fit in one digit. Retain a precision's worth of
+        # integer digits so exact quotients still signal Rounded.
+        places = min(exponent, getcontext().prec + denominator.bit_length() // 3 + 1)
+        numerator *= 10**places
+        exponent -= places
 
     # PyPy converts integers through strings. Reducing first can bring
     # the operands below its digit limit.
@@ -60,7 +109,21 @@ def _decimal_ratio(numerator: int, denominator: int) -> Decimal:
     if denominator < 0:
         # A positive denominator keeps an exact zero positive.
         divisor = -divisor
-    return Decimal(numerator // divisor) / (denominator // divisor)
+    n, d = numerator // divisor, denominator // divisor
+    if not exponent or not n:
+        return Decimal(n) / d
+
+    # Construct the scaled operand exactly. Only the division rounds.
+    if exponent < 0:
+        # Cancel trailing zeros in the numerator to match the preferred
+        # exponent of integer division without expanding the denominator.
+        while exponent < 0 and n % 10 == 0:
+            n //= 10
+            exponent += 1
+        sign, digits, _ = Decimal(n).as_tuple()
+        return Decimal((sign, digits, exponent)) / d
+    sign, digits, _ = Decimal(d).as_tuple()
+    return Decimal(n) / Decimal((sign, digits, -exponent))
 
 
 def _mul(left: Numeric, right: Numeric) -> Numeric:
@@ -72,11 +135,7 @@ def _mul(left: Numeric, right: Numeric) -> Numeric:
             # PyPy's reflected multiplication reverses the operands in the
             # InvalidOperation message for zero times infinity.
             return Decimal(left) * right
-        if _mixed_readings(left, right):
-            x, dx = _reading_ratio(left)
-            y, dy = _reading_ratio(right)
-            return _decimal_ratio(x * y, dx * dy)
-        return Decimal(left) * Decimal(right)
+        return _mixed_decimal(left, right, False)
     return left * right
 
 
@@ -86,10 +145,8 @@ def _div(left: Numeric, right: Numeric) -> Numeric:
             return left / right
         if type(left) is int and type(right) is Decimal:
             return Decimal(left) / right
-        if right and _mixed_readings(left, right):
-            x, dx = _reading_ratio(left)
-            y, dy = _reading_ratio(right)
-            return _decimal_ratio(x * dy, dx * y)
+        if right:
+            return _mixed_decimal(left, right, True)
         return Decimal(left) / Decimal(right)
     try:
         return left / right
