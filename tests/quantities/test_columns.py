@@ -1,4 +1,6 @@
+import pickle
 from collections.abc import Callable, Sequence
+from dataclasses import asdict
 from decimal import Decimal, Inexact, localcontext
 from math import inf, nan
 from operator import add, truediv
@@ -268,3 +270,70 @@ def test_float_sum_preserves_intermediate_rounding() -> None:
     column = [1e20, 1.0, -1e20] * Meter
 
     assert column.sum().magnitude == 0.0
+
+
+def test_reusing_a_column_preserves_its_public_state() -> None:
+    column = [0.1, 2.0] * Meter
+    original = pickle.dumps(column)
+    display = repr(column)
+    key = hash(column)
+    assert (column + column).magnitudes == (0.2, 4.0)
+
+    column.in_unit(Kilo * Meter)
+    column.in_unit(Milli * Meter)
+    total = column.sum()
+    total.magnitude = 0
+
+    assert column.sum().magnitude == 2.1
+    assert repr(column) == display
+    assert hash(column) == key
+    assert asdict(column) == {"magnitudes": (0.1, 2.0), "unit": Meter}
+    assert pickle.dumps(column) == original
+    assert pickle.loads(original).sum().magnitude == 2.1
+
+
+def test_reused_readings_follow_the_current_conversion() -> None:
+    stride = Length.unit("redefined stride", "redefined-stride")
+    stride.equals(2 * Meter)
+    column = [0.1, 0.2] * stride
+    offsets = [0.2, 0.1] * Meter
+
+    assert column.in_unit(Meter).magnitudes == (0.2, 0.4)
+    assert (offsets + column).magnitudes == (0.4, 0.5)
+    stride.equals(3 * Meter)
+
+    assert column.in_unit(Meter).magnitudes == (0.3, 0.6)
+    assert (offsets + column).magnitudes == (0.5, 0.7)
+
+
+def test_reused_floats_still_round_only_after_addition() -> None:
+    temperatures = [32.2, 32.2] * Fahrenheit
+    temperatures.in_unit(Celsius)
+    temperatures.in_unit(Celsius)
+
+    totals = [-0.1, -0.1] * Celsius + temperatures
+
+    assert totals.magnitudes == (1 / 90, 1 / 90)
+
+
+def test_overflowing_sum_uses_each_decimal_context() -> None:
+    column = [1e308, 9.876e307] * Meter
+
+    with localcontext(prec=3):
+        assert column.sum().magnitude == Decimal("1.99e308")
+    with localcontext(prec=5) as context:
+        context.clear_flags()
+        assert column.sum().magnitude == Decimal("1.9876e308")
+        assert context.flags[Inexact]
+
+
+def test_reinitializing_a_column_discards_previous_readings() -> None:
+    column = [1.0, 2.0] * Meter
+    column.in_unit(Milli * Meter)
+    column.in_unit(Kilo * Meter)
+    assert column.sum().magnitude == 3.0
+
+    column.__init__([4.0, 5.0], Meter)
+
+    assert column.sum().magnitude == 9.0
+    assert column.in_unit(Milli * Meter).magnitudes == (4000.0, 5000.0)

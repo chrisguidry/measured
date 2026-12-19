@@ -229,9 +229,12 @@ class _Affine(NamedTuple):
         return result
 
     def apply_float(self, value: float) -> tuple[int, int]:
+        return self.apply_ratio(_float_ratio(value))
+
+    def apply_ratio(self, ratio: tuple[int, int]) -> tuple[int, int]:
         # Division rounds the final ratio directly, so we can skip
         # reducing each intermediate fraction to lowest terms.
-        n, d = _float_ratio(value)
+        n, d = ratio
         n *= self.scale.numerator
         d *= self.scale.denominator
         if self.offset:
@@ -261,7 +264,7 @@ class _Affine(NamedTuple):
         if not _finite(value):
             return _mul(value, self.scale.numerator)
         if type(value) is float:
-            n, d = self.apply_float(value)
+            n, d = self.apply_ratio(_float_ratio(value))
             return self.round_ratio(n, d)
         return self.rounded(self.apply(value), value)
 
