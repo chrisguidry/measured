@@ -4,7 +4,7 @@ from decimal import ROUND_HALF_EVEN, Decimal, getcontext, localcontext
 from fractions import Fraction
 from math import gcd, hypot, isfinite, isqrt, lcm, ulp
 from sys import float_info
-from typing import NamedTuple, Union
+from typing import Callable, NamedTuple, Union
 
 from .float_readings import (
     _DECIMAL_DENOMINATOR,
@@ -340,10 +340,16 @@ def _addend_count(value: float) -> int | float | None:
     return None
 
 
-def _add_floats(a: float, b: float) -> float | Decimal:
+def _add_floats(
+    a: float,
+    b: float,
+    count: Callable[[float], int | float | None] = _scaled_decimal,
+) -> float | Decimal:
     """Add finite built-in floats in the same unit."""
-    x = _addend_count(a)
-    if x is not None and (y := _addend_count(b)) is not None:
+    # Scalar addition can try the nearest count. In a column of recurring
+    # fractions that would pay for round() on every row without a match.
+    x = count(a)
+    if x is not None and (y := count(b)) is not None:
         # The sum fits in 53 bits. Exact cancellation yields positive zero.
         return (x + y) / _DECIMAL_SCALE or 0.0
 
