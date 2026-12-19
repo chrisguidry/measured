@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from functools import reduce
+from functools import lru_cache, reduce
+from math import isfinite
 from typing import overload
 
 from measured import NUMERIC_CLASSES, Numeric, Quantity, Unit
-from measured.arithmetic import _add, _div
+from measured.arithmetic import _add, _Affine, _div, _reading
 from measured.conversions import (
     _combine_magnitudes,
     _convert_magnitude,
@@ -69,6 +70,18 @@ class Quantities(Sequence[Quantity]):
         if self.unit is other:
             return self
         path = _plan_conversion(self.unit, other)
+        if (
+            len(path) == 1
+            and isinstance(path[0], _Affine)
+            and _repeated(self.magnitudes)
+        ):
+            scale = path[0]
+            apply = lru_cache(_CACHE_SIZE)(scale.apply)
+            converted = (
+                scale.rounded(apply(x), x) if _cacheable(x) else scale.convert(x)
+                for x in self.magnitudes
+            )
+            return Quantities(converted, other)
         return Quantities((_convert_magnitude(x, path) for x in self.magnitudes), other)
 
     def _check_length(self, other: Quantities) -> None:
@@ -81,7 +94,7 @@ class Quantities(Sequence[Quantity]):
         if not isinstance(other, Quantities):
             return NotImplemented
         self._check_length(other)
-        add = _adder(self.unit, other.unit)
+        add = _adder(self.unit, other, self.magnitudes)
         return Quantities(map(add, self.magnitudes, other.magnitudes), self.unit)
 
     def __truediv__(self, other: Quantities) -> Quantities:
@@ -94,15 +107,41 @@ class Quantities(Sequence[Quantity]):
 
     def sum(self) -> Quantity:
         """Add the readings from left to right, starting with zero in this unit."""
-        total = reduce(_adder(self.unit, self.unit), self.magnitudes, 0)
+        total = reduce(_adder(self.unit, self), self.magnitudes, 0)
         return Quantity(total, self.unit)
 
 
-def _adder(left: Unit, right: Unit) -> Callable[[Numeric, Numeric], Numeric]:
+# Bound each operation's cache in case only the sample repeats.
+# Cache exact fractions so every result still rounds in the active
+# Decimal context and sets its flags.
+_CACHE_SIZE = 2048
+
+
+def _cacheable(value: Numeric) -> bool:
+    return type(value) is float and isfinite(value)
+
+
+def _repeated(values: tuple[Numeric, ...]) -> bool:
+    # A short sample avoids building a cache for continuously varying readings.
+    seen: set[Numeric] = set()
+    for value in values[:128]:
+        if not _cacheable(value):
+            return False
+        if value in seen:
+            return True
+        seen.add(value)
+    return False
+
+
+def _adder(
+    left: Unit, column: Quantities, left_values: tuple[Numeric, ...] = ()
+) -> Callable[[Numeric, Numeric], Numeric]:
+    right = column.unit
+    repeated = _repeated(column.magnitudes)
     # Check different units even for empty columns. A shared prefix may
     # overflow when evaluated, so wait until a float needs normalization.
     same_unit = left is right
-    path = None if same_unit else _plan_conversion(right, left)
+    path = None if same_unit and not repeated else _plan_conversion(right, left)
 
     def add(a: Numeric, b: Numeric) -> Numeric:
         nonlocal path
@@ -112,4 +151,15 @@ def _adder(left: Unit, right: Unit) -> Callable[[Numeric, Numeric], Numeric]:
             path = _plan_conversion(right, left)
         return _combine_magnitudes(a, b, path, same_unit)
 
+    if repeated and path and len(path) == 1 and isinstance(path[0], _Affine):
+        scale = path[0]
+        read = lru_cache(_CACHE_SIZE)(_reading) if _repeated(left_values) else _reading
+        apply = lru_cache(_CACHE_SIZE)(scale.apply)
+
+        def add_repeated(a: Numeric, b: Numeric) -> Numeric:
+            if _cacheable(a) and _cacheable(b):
+                return scale.rounded(read(a) + apply(b), a, b)
+            return add(a, b)
+
+        return add_repeated
     return add

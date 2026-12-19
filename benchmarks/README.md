@@ -75,6 +75,11 @@ Before timing, it checks the results against the original integer tenths
 and verifies the units. The timer includes building the output list or
 column. Only the checks iterate over the column as individual quantities.
 
+These inputs model readings recorded to a fixed resolution. With only 999
+possible values, the longer columns contain many repeats. Columns can
+reuse exact float readings within an operation. Expect smaller gains for
+conversion, addition and summation when every reading is different.
+
 | Case | Python floats | List of quantities | Column |
 | --- | --- | --- | --- |
 | `construct` | Copy the list of floats | `[v * Meter for v in values]` | `values * Meter` |
