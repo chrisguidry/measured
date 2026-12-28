@@ -29,6 +29,7 @@ nav:
   - avoirdupois.md
   - troy.md
   - apothecaries.md
+  - pressure.md
 - formatting.md
 - serialization.md
 - cli.md
