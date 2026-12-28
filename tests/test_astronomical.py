@@ -1,4 +1,6 @@
-from measured import approximately
+import pytest
+
+from measured import Unit, approximately
 from measured.astronomical import (
     H0,
     AstronomicalUnit,
@@ -114,3 +116,15 @@ def test_hubble_volume() -> None:
 
 def test_hubble_barn() -> None:
     assert 1 * HubbleLength * Barn == approximately(13.1 * Liter, within=0.05)
+
+
+@pytest.mark.parametrize(
+    "unit, symbol", [(SolarMass, "M☉"), (EarthMass, "M⊕"), (JupiterMass, "M-jup")]
+)
+def test_mass_symbols(unit: Unit, symbol: str) -> None:
+    assert str(5 * unit) == f"5 {symbol}"
+    assert Unit.parse(symbol) is unit
+
+
+def test_the_earth_mass_can_be_typed() -> None:
+    assert Unit.parse("M-earth") is EarthMass
