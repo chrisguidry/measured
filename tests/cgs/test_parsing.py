@@ -1,6 +1,6 @@
 import pytest
 
-from measured import Unit, cgs
+from measured import Unit, cgs, metric, us
 from measured.iec import Bit
 from measured.si import Giga, Milli
 
@@ -71,7 +71,13 @@ def test_prefixed_spellings(spelling: str, unit: Unit) -> None:
     assert Unit.parse(spelling) is unit
 
 
-@pytest.mark.parametrize("spelling", ["mph", "kph", "gal"])
-def test_speeds_and_gallons_are_not_cgs_units(spelling: str) -> None:
-    with pytest.raises(KeyError):
-        Unit.parse(spelling)
+@pytest.mark.parametrize(
+    "spelling, unit",
+    [
+        ("mph", us.MPH),
+        ("kph", metric.KPH),
+        ("gal", us.Gallon),
+    ],
+)
+def test_everyday_spellings_win_over_cgs_units(spelling: str, unit: Unit) -> None:
+    assert Unit.parse(spelling) is unit

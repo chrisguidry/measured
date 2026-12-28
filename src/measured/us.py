@@ -122,6 +122,7 @@ NauticalMile = Length.unit(name="nautical mile", symbol="nmi.")
 NauticalMile.equals(1852 * Meter)
 
 Knot = Unit.derive(NauticalMile / Hour, name="knot", symbol="kn")
+MPH = Unit.derive(Mile / Hour, name="miles per hour", symbol="mph")
 
 # Area
 # https://www.nist.gov/pml/us-surveyfoot/revised-unit-conversion-factors
@@ -191,6 +192,7 @@ Pottle = Volume.unit(name="pottle", symbol="pot.")
 Pottle.equals(2 * Quart)
 
 Gallon = Volume.unit(name="gallon", symbol="gal.")
+Gallon.alias(symbol="gal")
 Gallon.equals(4 * Quart)
 Gallon.equals(231 * Inch**3)
 
