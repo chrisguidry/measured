@@ -28,6 +28,7 @@ nav:
   - energy.md
   - avoirdupois.md
   - troy.md
+  - apothecaries.md
 - formatting.md
 - serialization.md
 - cli.md
