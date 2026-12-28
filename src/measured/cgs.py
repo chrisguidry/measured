@@ -50,7 +50,7 @@ Attributes: Units of light
     Stilb (Unit): Luminance, 1 cd/cm²
 
     Phot (Unit): Illuminance, 1 lm/cm².  Its symbol is spelled out, because `ph`
-        would make `mph` the milliphot.
+        looks like part of the speeds `mph` and `kph`.
 
     Lambert (Unit): Luminance, 1/π cd/cm²
 
@@ -160,8 +160,7 @@ Centimeter = Centi * Meter
 # https://en.wikipedia.org/wiki/Centimetre%E2%80%93gram%E2%80%93second_system_of_units#Definitions_and_conversion_factors_of_CGS_units_in_mechanics
 # https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8
 
-# Parsing falls back to names, so the name "gal" would read "5 gal" as this unit
-# rather than as gallons.
+# Named in full, because "gal" is the gallon.
 Gal = Acceleration.unit("galileo", "Gal")
 conversions.equate(100 * Gal, 1 * Meter / Second**2)
 
@@ -189,7 +188,7 @@ conversions.equate(1 * Kayser, 100 * Meter**-1)
 Stilb = (LuminousIntensity / Length**2).unit("stilb", "sb")
 Stilb.equals(10_000 * Candela / Meter**2)
 
-# The usual symbol, "ph", would read "60 mph" as milliphots.
+# The usual symbol, "ph", looks like part of "mph" and "kph", which are speeds.
 Phot = Illuminance.unit("phot", "phot")
 Phot.equals(10_000 * Lux)
 

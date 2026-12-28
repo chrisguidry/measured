@@ -11,11 +11,23 @@ from measured import (
     Length,
     Mass,
     Time,
+    Unit,
     Volume,
     VolumetricFlow,
     conversions,
 )
-from measured.si import Femto, Gram, Hertz, Liter, Meter, Micro, Second, Tera
+from measured.si import (
+    Femto,
+    Gram,
+    Hertz,
+    Hour,
+    Kilo,
+    Liter,
+    Meter,
+    Micro,
+    Second,
+    Tera,
+)
 
 # Length, Area, and Volume
 
@@ -74,6 +86,8 @@ Fresnel.equals(1 * Tera * Hertz)
 
 
 # Derived
+
+KPH = Unit.derive(Kilo * Meter / Hour, name="kilometers per hour", symbol="kph")
 
 Sverdrup = VolumetricFlow.unit("sverdrup", "sverdrup")
 Sverdrup.equals(1000000 * Meter**3 / Second)
