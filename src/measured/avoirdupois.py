@@ -24,16 +24,19 @@ Attributes: Units of mass ("weight")
 from measured import Mass, conversions
 from measured.si import Gram
 
-Grain = Mass.unit("grain", "gr.")
+Grain = Mass.unit("grain", "gr")
+Grain.alias(symbol="gr.")
 conversions.equate(100_000_000 * Grain, 6_479_891 * Gram)
 
-Dram = Mass.unit("dram", "dr.")
+Dram = Mass.unit("dram", "dr")
+Dram.alias(symbol="dr.")
 conversions.equate(32 * Dram, 875 * Grain)
 
 Ounce = Mass.unit("ounce", "oz")
 Ounce.equals(16 * Dram)
 
-Pound = Mass.unit("pound", "lb.")
+Pound = Mass.unit("pound", "lb")
+Pound.alias(symbol="lb.")
 Pound.equals(16 * Ounce)
 
 LongHundredweight = Mass.unit("long hundredweight", "long-hundredweight")

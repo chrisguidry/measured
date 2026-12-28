@@ -30,7 +30,7 @@ def test_prints_help_with_no_arguments() -> None:
 def test_can_list_units() -> None:
     output = run("measured --list")
     assert "m (meter, length)" in output
-    assert "in. (inch, length)" in output
+    assert "in (inch, length)" in output
 
 
 def test_can_print_conversions() -> None:
@@ -48,7 +48,7 @@ def test_can_print_conversions() -> None:
         ("psi", "pascal"),
         ("lbf", "newton"),
         ("N", "pound-force"),
-        ("N", "lb.⋅g-force"),
+        ("N", "lb⋅g-force"),
     ],
 )
 def test_prints_each_equivalent_once(symbol: str, equivalent: str) -> None:

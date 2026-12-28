@@ -8,7 +8,7 @@ from measured import Quantity, Unit, japanese
     [
         (japanese.毛, "毛", "毛", ["mō", "mo"]),
         (japanese.厘, "厘", "厘", ["rin"]),
-        (japanese.分, "分", "分", ["bu"]),
+        (japanese.分, "分", "分", ["length-bu"]),
         (japanese.寸, "寸", "寸", ["sun"]),
         (japanese.尺, "尺", "尺", ["shaku"]),
         (japanese.間, "間", "間", ["ken"]),
@@ -59,6 +59,7 @@ def test_parsing_each_spelling(
         ("area jō", japanese.畳),
         ("area jo", japanese.畳),
         ("area bu", japanese.歩),
+        ("length bu", japanese.分),
         ("volume shaku", japanese.勺),
         ("mass mō", japanese.Mass毛),
         ("mass mo", japanese.Mass毛),

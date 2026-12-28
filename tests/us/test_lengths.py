@@ -24,7 +24,7 @@ from measured.us import (
 
 def test_point() -> None:
     assert Point.name == "point"
-    assert Point.symbol == "p."
+    assert Point.symbol == "p"
     assert Point.dimension is Length
 
     assert 1 * Point == (1 / 12) * Pica
@@ -35,7 +35,7 @@ def test_point() -> None:
 
 def test_pica() -> None:
     assert Pica.name == "pica"
-    assert Pica.symbol == "P."
+    assert Pica.symbol == "pica"
     assert Pica.dimension is Length
 
     assert 1 * Pica == 12 * Point
@@ -45,7 +45,7 @@ def test_pica() -> None:
 
 def test_inch() -> None:
     assert Inch.name == "inch"
-    assert Inch.symbol == "in."
+    assert Inch.symbol == "in"
     assert Inch.dimension is Length
 
     assert 1 * Inch == 72 * Point
@@ -57,7 +57,7 @@ def test_inch() -> None:
 
 def test_foot() -> None:
     assert Foot.name == "foot"
-    assert Foot.symbol == "ft."
+    assert Foot.symbol == "ft"
     assert Foot.dimension is Length
 
     assert 1 * Foot == approximately(864 * Point)
@@ -69,7 +69,7 @@ def test_foot() -> None:
 
 def test_yard() -> None:
     assert Yard.name == "yard"
-    assert Yard.symbol == "yd."
+    assert Yard.symbol == "yd"
     assert Yard.dimension is Length
 
     assert 1 * Yard == 36 * Inch
@@ -79,7 +79,7 @@ def test_yard() -> None:
 
 def test_mile() -> None:
     assert Mile.name == "mile"
-    assert Mile.symbol == "mi."
+    assert Mile.symbol == "mi"
     assert Mile.dimension is Length
 
     assert 1 * Mile == 5280 * Foot
