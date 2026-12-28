@@ -111,7 +111,9 @@ Siriometer.equals(1000000 * AstronomicalUnit)
 SolarMass = Mass.unit("solar mass", "M☉")
 SolarMass.equals(1.98847e30 * Kilogram)
 
-EarthMass = Mass.unit("earth mass", "M-earth")
+# https://en.wikipedia.org/wiki/Earth_mass
+EarthMass = Mass.unit("earth mass", "M⊕")
+EarthMass.alias(symbol="M-earth")
 EarthMass.equals(5.9722e24 * Kilogram)
 
 JupiterMass = Mass.unit("jupiter mass", "M-jup")
