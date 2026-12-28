@@ -40,6 +40,8 @@ Curie.equals(37_000_000_000 * Becquerel)
 
 # Dose
 # https://en.wikipedia.org/wiki/Rad_(radiation_unit)
+# NIST SP 811 allows "rd" where "rad" could be confused with the radian.
+# https://www.nist.gov/pml/special-publication-811/nist-guide-si-chapter-5-units-outside-si
 
 Rad = RadioactiveDose.unit("radiation absorbed dose", "rd")
 conversions.equate(100 * Rad, 1 * Gray)
