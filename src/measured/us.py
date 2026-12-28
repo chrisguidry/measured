@@ -102,7 +102,8 @@ Link = Length.unit(name="link", symbol="li")
 Link.alias(symbol="li.")
 conversions.equate(50 * Link, 33 * SurveyFoot)
 
-Rod = Length.unit(name="rod", symbol="rd.")
+Rod = Length.unit(name="rod", symbol="rd")
+Rod.alias(symbol="rd.")
 Rod.equals(25 * Link)
 
 Chain = Length.unit(name="chain", symbol="ch")

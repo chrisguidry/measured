@@ -4,9 +4,9 @@ conversions to SI
 
 [1]: https://en.wikipedia.org/wiki/Ionizing_radiation#Measurement_and_studies
 
-The rad's symbol is `rd`, and its registered name is "radiation absorbed dose",
-because `rad` is the radian.  The roentgen's symbol is spelled out, because `R` is the
-degree Rankine.
+The rad's symbol is `RAD`, as in UCUM, and its registered name is "radiation absorbed
+dose", because `rad` is the radian.  The roentgen's symbol is spelled out, because `R`
+is the degree Rankine.
 
 Examples:
 
@@ -40,10 +40,11 @@ Curie.equals(37_000_000_000 * Becquerel)
 
 # Dose
 # https://en.wikipedia.org/wiki/Rad_(radiation_unit)
-# NIST SP 811 allows "rd" where "rad" could be confused with the radian.
-# https://www.nist.gov/pml/special-publication-811/nist-guide-si-chapter-5-units-outside-si
+# UCUM writes "RAD", since "rad" is the radian. NIST SP 811 suggests "rd", which is
+# also its symbol for the rod.
+# https://ucum.org/ucum
 
-Rad = RadioactiveDose.unit("radiation absorbed dose", "rd")
+Rad = RadioactiveDose.unit("radiation absorbed dose", "RAD")
 conversions.equate(100 * Rad, 1 * Gray)
 
 # https://en.wikipedia.org/wiki/Roentgen_equivalent_man

@@ -20,6 +20,7 @@ from measured.si import Minute
         (us.Yard, "yd", "yd."),
         (us.Mile, "mi", "mi."),
         (us.Link, "li", "li."),
+        (us.Rod, "rd", "rd."),
         (us.Chain, "ch", "ch."),
         (us.Furlong, "fur", "fur."),
         (us.League, "lea", "lea."),
