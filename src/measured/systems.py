@@ -1,6 +1,7 @@
 from measured import (
     acoustics,
     apocrypha,
+    apothecaries,
     astronomical,
     avoirdupois,
     cgs,
@@ -24,6 +25,7 @@ from measured import (
 __all__ = [
     "acoustics",
     "apocrypha",
+    "apothecaries",
     "astronomical",
     "avoirdupois",
     "cgs",
