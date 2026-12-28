@@ -247,6 +247,12 @@ conversions.equate(100_000 * GForce, 980_665 * Meter / Second**2)
 PoundForce = Force.unit("pound-force", "lbf")
 PoundForce.equals(1 * Pound * GForce)
 
+# https://en.wikipedia.org/wiki/Slug_(unit)
+# The mass that one pound-force accelerates at 1 ft/s², which is standard gravity
+# in ft/s² times one pound: 9.80665 / 0.3048 = 196133 / 6096
+Slug = Mass.unit("slug", "slug")
+conversions.equate(6096 * Slug, 196_133 * Pound)
+
 PSI = Unit.derive(PoundForce / Inch**2, "pounds per square inch", "psi")
 
 # Temperature

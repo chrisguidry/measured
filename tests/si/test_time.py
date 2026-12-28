@@ -1,7 +1,7 @@
 import pytest
 
-from measured import Quantity, approximately
-from measured.si import Day, Hour, Minute, Second
+from measured import Quantity, Time, Unit, approximately
+from measured.si import Day, Hour, Minute, Second, Week
 
 
 @pytest.mark.parametrize(
@@ -32,3 +32,10 @@ def test_time_conversions(
     assert seconds == approximately(days)
     assert seconds == hours
     assert seconds == minutes
+
+
+def test_week() -> None:
+    assert Week.dimension is Time
+    assert 1 * Week == 7 * Day
+    assert str(Week) == "wk"
+    assert Unit.parse("wk") is Week

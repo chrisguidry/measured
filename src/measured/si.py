@@ -250,6 +250,10 @@ Day.equals(86400 * Second)
 Day.equals(1440 * Minute)
 Day.equals(24 * Hour)
 
+# https://en.wikipedia.org/wiki/Week
+Week = Time.unit("week", "wk")
+Week.equals(7 * Day)
+
 # Mass
 Dalton = Mass.unit("dalton", "Da")
 Dalton.equals(1.66053906660e-27 * Kilogram)

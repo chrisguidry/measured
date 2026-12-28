@@ -5,8 +5,17 @@
 # the BIPM or NIST
 # https://www.nist.gov/pml/special-publication-811/nist-guide-si-chapter-5-units-outside-si
 
-from measured import Area, Frequency, Length, Time, Volume, VolumetricFlow
-from measured.si import Femto, Hertz, Liter, Meter, Micro, Second, Tera
+from measured import (
+    Area,
+    Frequency,
+    Length,
+    Mass,
+    Time,
+    Volume,
+    VolumetricFlow,
+    conversions,
+)
+from measured.si import Femto, Gram, Hertz, Liter, Meter, Micro, Second, Tera
 
 # Length, Area, and Volume
 
@@ -30,6 +39,13 @@ Lambda.equals(1 * Micro * Liter)
 
 Stere = Volume.unit("stere", "st")
 Stere.equals(1 * Meter**3)
+
+# Mass
+# https://en.wikipedia.org/wiki/Carat_(mass)
+# "ct" means the carat rather than the centi-tonne
+
+Carat = Mass.unit("carat", "ct")
+conversions.equate(5 * Carat, 1 * Gram)
 
 # From the domain of high-energy and atomic physics
 # https://en.wikipedia.org/wiki/Barn_(unit)
