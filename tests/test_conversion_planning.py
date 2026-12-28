@@ -1,8 +1,8 @@
 import pytest
 
-from measured import Area, Length, Time, Unit, conversions
-from measured.si import Hour, Kilo, Meter, Minute, Second
-from measured.us import Foot, Inch
+from measured import Area, Force, Length, Pressure, Time, Unit, conversions
+from measured.si import Centi, Hour, Kilo, Meter, Minute, Pascal, Second
+from measured.us import PSI, AcreFoot, Foot, Inch, PoundForce
 
 
 def test_converting_a_rate_leaves_the_unit_catalogue_unchanged() -> None:
@@ -67,3 +67,39 @@ def test_prefix_preserves_the_factor_order_of_a_known_product() -> None:
 
     reading = 1e305 * ((Kilo * tick) * span)
     assert reading.in_unit(period * step).magnitude == pytest.approx(1e308)
+
+
+def test_a_definition_may_contain_a_unit_as_complex_as_its_own() -> None:
+    technical = Pressure.unit("planning pressure", "planning-pressure")
+    technical.equals(1 * PoundForce / (Centi * Meter) ** 2)
+
+    assert (1 * technical).in_unit(PSI).magnitude == pytest.approx(6.4516)
+    assert (1 * technical).in_unit(Pascal).magnitude == pytest.approx(44482.216152605)
+    assert (44482.216152605 * Pascal).in_unit(technical).magnitude == pytest.approx(1)
+
+
+def test_a_definition_may_contain_a_more_complex_unit() -> None:
+    plot = Area.unit("planning plot", "planning-plot")
+    plot.equals(1 * AcreFoot / Foot)
+
+    assert (1 * plot).in_unit(Meter**2).magnitude == pytest.approx(4046.87, rel=1e-5)
+
+
+def test_a_definition_may_contain_a_unit_with_no_definition() -> None:
+    push = Force.unit("planning push", "planning-push")
+    press = Pressure.unit("planning press", "planning-press")
+    squeeze = Pressure.unit("planning squeeze", "planning-squeeze")
+    press.equals(1 * push / (Centi * Meter) ** 2)
+    squeeze.equals(1 * push / Meter**2)
+
+    assert (1 * press).in_unit(squeeze).magnitude == 10_000
+
+
+def test_units_defined_only_by_each_other_have_no_conversion() -> None:
+    push = Force.unit("circular push", "circular-push")
+    press = Pressure.unit("circular press", "circular-press")
+    press.equals(1 * push / Meter**2)
+    push.equals(1 * press * Meter**2)
+
+    with pytest.raises(conversions.ConversionNotFound):
+        (1 * press).in_unit(Pascal)
