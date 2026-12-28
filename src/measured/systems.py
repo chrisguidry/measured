@@ -19,6 +19,7 @@ from measured import (
     pressure,
     radiation,
     si,
+    textiles,
     troy,
     us,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "pressure",
     "radiation",
     "si",
+    "textiles",
     "troy",
     "us",
 ]
