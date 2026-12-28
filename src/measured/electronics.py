@@ -11,4 +11,4 @@ from measured.si import Watt
 
 # https://en.wikipedia.org/wiki/Decibel#Suffixes_and_reference_values
 
-dBW = Decibel[1 * Watt].alias("dbW", "dbW")
+dBW = Decibel[1 * Watt].alias("dBW", "dBW")

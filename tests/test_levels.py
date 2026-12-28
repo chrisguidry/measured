@@ -361,3 +361,8 @@ def test_power_ratios() -> None:
 
     assert dBSPL.reference.unit.dimension is Pressure
     assert dBSPL.power_ratio == 2
+
+
+def test_decibel_watts_are_written_with_a_capital_b() -> None:
+    assert str(10 * dBW) == "10 dBW"
+    assert dBW.name == dBW.symbol == "dBW"
