@@ -1,5 +1,6 @@
 import functools
 from collections import defaultdict, deque
+from collections.abc import Callable
 from decimal import Decimal
 from fractions import Fraction
 from math import isfinite, ulp
@@ -35,6 +36,7 @@ from measured.conversion_factors import (
     quotient,
     roots,
 )
+from measured.definitions import grounded_definitions, simpler_definition
 
 
 class _Scale(NamedTuple):
@@ -116,6 +118,7 @@ def translate(scale: Unit, zero: Quantity) -> None:
 
 def _clear_cache() -> None:
     _plan_conversion.cache_clear()
+    _grounded_definitions.cache_clear()
     _find_path.cache_clear()
 
 
@@ -340,18 +343,33 @@ def _factor_path(start: Unit, end: Unit) -> Path:
     if direct:
         return [scale.interval() for scale in direct]
 
-    path: Path = []
-
     # Moving the target across the equality gives each factor a signed
     # power, even when its dimension has no exponents (degrees per radian).
     # Approximate definitions can round differently in another order.
     # Retain the factor order of a quotient the caller has already built.
     existing = known_product(factors)
-    pending = list((existing.factors if existing is not None else factors).items())
+    if existing is not None:
+        factors = existing.factors
+    path = _reduce(factors, lambda unit: simpler_definition(unit, _ratios))
+    if path is None:
+        path = _reduce(factors, _grounded_definitions().get)
+    if path is None:
+        raise ConversionNotFound(f"No conversion from {start} to {end}")
+    return path
+
+
+@functools.lru_cache(maxsize=None)
+def _grounded_definitions() -> Dict[Unit, Unit]:
+    return grounded_definitions(_ratios)
+
+
+def _reduce(factors: Factors, define: Callable[[Unit], Unit | None]) -> Path | None:
+    path: Path = []
+    pending = list(factors.items())
     powers: Dict[Unit, int] = defaultdict(int)
     while pending:
         factor, power = pending.pop()
-        definition = _simpler_definition(factor)
+        definition = define(factor)
         if definition is not None:
             path.extend(scale.interval(power) for scale in _search(factor, definition))
             pending.extend((f, p * power) for f, p in definition.factors.items())
@@ -381,7 +399,7 @@ def _factor_path(start: Unit, end: Unit) -> Path:
     if any(powers.values()):
         compound = _compound_path(powers)
         if compound is None:
-            raise ConversionNotFound(f"No conversion from {start} to {end}")
+            return None
         path.extend(compound)
     return path
 
@@ -424,36 +442,6 @@ def _combine_ratios(path: Path) -> Path:
     if exact != _IDENTITY:
         combined.append(exact)
     return combined or [_IDENTITY]
-
-
-def _complexity(unit: Unit) -> tuple[int, bool]:
-    # An inverse dimension like frequency can expand into a reciprocal
-    # of a fundamental unit without increasing the number of exponents.
-    exponents = unit.dimension.exponents
-    return sum(map(abs, exponents)), any(e < 0 for e in exponents)
-
-
-def _simpler_definition(unit: Unit) -> Unit | None:
-    size = _complexity(unit)
-    if size <= (1, False):
-        return None
-
-    def largest_factor(candidate: Unit) -> tuple[int, bool]:
-        return max(map(_complexity, candidate.factors))
-
-    # A quart leads to cubic inches through a gallon. Follow aliases but
-    # require a strict decrease at each expansion to rule out cycles.
-    queue = deque([unit])
-    visited = {unit}
-    while queue:
-        candidate = queue.popleft()
-        if largest_factor(candidate) < size:
-            return candidate
-        for neighbor in sorted(_ratios.get(candidate, {}), key=largest_factor):
-            if neighbor not in visited:
-                visited.add(neighbor)
-                queue.append(neighbor)
-    return None
 
 
 def _product_path(left: Factors, right: Factors) -> Path:
