@@ -30,6 +30,7 @@ nav:
   - troy.md
   - apothecaries.md
   - pressure.md
+  - radiation.md
 - formatting.md
 - serialization.md
 - cli.md
