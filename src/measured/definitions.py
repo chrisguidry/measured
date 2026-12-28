@@ -3,12 +3,13 @@ Finds the definition that a conversion expands a unit into
 """
 
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Dict
 
 from measured import Unit
 
 Definitions = Mapping[Unit, Mapping[Unit, object]]
+Definer = Callable[[Unit], Unit | None]
 
 
 def _complexity(unit: Unit) -> tuple[int, bool]:
@@ -53,25 +54,45 @@ def grounded_definitions(known: Definitions) -> Dict[Unit, Unit]:
     A pressure may be defined by a force, which is as complex as the pressure. Each
     definition here uses only units settled before it, which also rules out cycles."""
     settled: set[Unit] = set()
-    pending: Dict[Unit, list[Unit]] = {}
+    pending: list[tuple[list[Unit], list[Unit]]] = []
+    visited: set[Unit] = set()
     for unit in {factor: None for node in known for factor in node.factors}:
-        others = [other for other in _equivalents(unit, known) if other is not unit]
-        compound = any(other not in other.factors for other in others)
-        if compound and _complexity(unit) > (1, False):
-            pending[unit] = others
+        if unit in visited:
+            continue
+        family = list(_equivalents(unit, known))
+        visited.update(family)
+        members = [each for each in family if each in each.factors]
+        products = [each for each in family if each not in each.factors]
+        if products and _complexity(unit) > (0, False):
+            pending.append((members, products))
         else:
-            settled.add(unit)
+            settled.update(members)
 
+    # The simplest dimensions come first, so when every remaining family depends
+    # on another, the one that needs no definition is a length, a mass, or a time.
+    pending.sort(key=lambda family: _complexity(family[0][0]))
     definitions: Dict[Unit, Unit] = {}
-    progress = True
-    while progress:
-        progress = False
-        for unit, others in list(pending.items()):
-            for other in others:
-                if other.factors.keys() <= settled:
-                    definitions[unit] = other
-                    settled.add(unit)
-                    del pending[unit]
-                    progress = True
-                    break
+    while pending:
+        for index, (members, products) in enumerate(pending):
+            ready = (each for each in products if each.factors.keys() <= settled)
+            product = next(ready, None)
+            if product is not None:
+                definitions.update(dict.fromkeys(members, product))
+                break
+        else:
+            index = 0
+        settled.update(pending.pop(index)[0])
     return definitions
+
+
+def reading_chain(unit: Unit, define: Definer) -> list[Unit]:
+    """The units a whole reading passes through on its way to a product"""
+    chain = []
+    while list(unit.factors.values()) == [1]:
+        (factor,) = unit.factors
+        chain.append(factor)
+        definition = define(factor)
+        if definition is None:
+            return chain
+        unit = definition
+    return [*chain, unit]
