@@ -3,8 +3,6 @@ Units and non-standardized conventions for representing `Energy` and `Power`.
 
 Attributes: Units of Energy
 
-    Erg (Unit):
-
     Calorie (Unit):
 
     BritishThermalUnit (Unit): The thermochemical British thermal unit.
@@ -44,10 +42,6 @@ from measured.us import Foot, PoundForce
 # generation and consumption
 (Watt * Hour).alias(name="watt-hour", symbol="Wh")
 (Kilo * Watt * Hour).alias(name="kilowatt-hour", symbol="kWh")
-
-# https://en.wikipedia.org/wiki/Erg
-Erg = Energy.unit(name="erg", symbol="erg")
-conversions.equate(10_000_000 * Erg, 1 * Joule)
 
 # https://en.wikipedia.org/wiki/Calorie
 Calorie = Energy.unit(name="calorie", symbol="cal")
