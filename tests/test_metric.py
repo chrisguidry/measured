@@ -1,6 +1,6 @@
-from measured import Area, approximately
-from measured.metric import Barn, Outhouse, Shake, Shed
-from measured.si import Meter, Micro, Nano, Second, Yocto
+from measured import Area, Mass, Unit, approximately
+from measured.metric import Barn, Carat, Outhouse, Shake, Shed
+from measured.si import Gram, Meter, Micro, Nano, Second, Yocto
 
 
 def test_barn() -> None:
@@ -28,3 +28,10 @@ def test_shed() -> None:
 
 def test_shake() -> None:
     assert 1 * Shake == 10 * Nano * Second
+
+
+def test_carat() -> None:
+    assert Carat.dimension is Mass
+    assert 5 * Carat == 1 * Gram
+    assert str(Carat) == "ct"
+    assert Unit.parse("ct") is Carat
