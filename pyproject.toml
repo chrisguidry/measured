@@ -135,6 +135,6 @@ filterwarnings = [
 ]
 
 [tool.codespell]
-# Unit names (the smoot, the light-year, the bushel's "bu.") and a test's
-# made-up unit
-ignore-words-list = "smoot,lightyear,bu,gud"
+# Unit names (the smoot, the light-year, the bushel's "bu.", the rin) and a
+# test's made-up unit
+ignore-words-list = "smoot,lightyear,bu,rin,gud"
