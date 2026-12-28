@@ -3,6 +3,7 @@
 .build
 build
 .coverage
+.coverage.*
 dist
 .hypothesis
 .ipynb_*
