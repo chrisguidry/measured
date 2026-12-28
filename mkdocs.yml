@@ -17,6 +17,7 @@ nav:
 - index.md
 - 'Systems of Measurement':
   - si.md
+  - cgs.md
   - geometry.md
   - physics.md
   - natural.md

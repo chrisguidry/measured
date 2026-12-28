@@ -16,7 +16,7 @@ from measured.astronomical import (
     Siriometer,
     SolarMass,
 )
-from measured.energy import Erg
+from measured.cgs import Erg
 from measured.geometry import π
 from measured.metric import Barn
 from measured.physics import G
