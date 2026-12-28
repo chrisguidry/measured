@@ -1,7 +1,7 @@
 import pytest
 
-from measured import Area, Force, Length, Pressure, Time, Unit, conversions
-from measured.si import Centi, Hour, Kilo, Meter, Minute, Pascal, Second
+from measured import Area, Force, Length, Mass, Pressure, Time, Unit, conversions
+from measured.si import Centi, Gram, Hour, Kilo, Meter, Minute, Pascal, Second
 from measured.us import PSI, AcreFoot, Foot, Inch, PoundForce
 
 
@@ -103,3 +103,36 @@ def test_units_defined_only_by_each_other_have_no_conversion() -> None:
 
     with pytest.raises(conversions.ConversionNotFound):
         (1 * press).in_unit(Pascal)
+
+
+def test_a_reading_keeps_its_zero_point_through_a_definition() -> None:
+    gauge = Pressure.scale(14.7 * PSI, "planning gauge", "planning-gauge")
+    atmospheric = (14.7 * PSI).in_unit(Pascal).magnitude
+
+    assert (0 * gauge).in_unit(Pascal).magnitude == pytest.approx(atmospheric)
+    assert (atmospheric * Pascal).in_unit(gauge).magnitude == pytest.approx(0, abs=1e-9)
+    assert 0 * gauge != 0 * Pascal
+
+
+def test_a_rate_of_readings_ignores_their_zero_point() -> None:
+    gauge = Pressure.scale(14.7 * PSI, "rate gauge", "rate-gauge")
+
+    rate = (1 * gauge / Second).in_unit(Pascal / Second)
+    assert rate.magnitude == pytest.approx((1 * PSI).in_unit(Pascal).magnitude)
+
+
+def test_an_area_reading_keeps_its_zero_point() -> None:
+    strip = Area.unit("planning strip", "planning-strip")
+    strip.equals(3 * Foot * Inch)
+    survey = Area.scale(5 * strip, "planning survey", "planning-survey")
+
+    expected = (15 * Foot * Inch).in_unit(Meter**2).magnitude
+    assert (0 * survey).in_unit(Meter**2).magnitude == pytest.approx(expected)
+    assert (expected * Meter**2).in_unit(survey).magnitude == pytest.approx(0, abs=1e-9)
+
+
+def test_a_mass_may_be_defined_by_a_force() -> None:
+    lump = Mass.unit("planning lump", "planning-lump")
+    lump.equals(1 * PoundForce * Second**2 / Foot)
+
+    assert (1 * lump).in_unit(Kilo * Gram).magnitude == pytest.approx(14.593903)

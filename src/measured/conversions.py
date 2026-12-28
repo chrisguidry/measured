@@ -1,6 +1,5 @@
 import functools
 from collections import defaultdict, deque
-from collections.abc import Callable
 from decimal import Decimal
 from fractions import Fraction
 from math import isfinite, ulp
@@ -36,7 +35,12 @@ from measured.conversion_factors import (
     quotient,
     roots,
 )
-from measured.definitions import grounded_definitions, simpler_definition
+from measured.definitions import (
+    Definer,
+    grounded_definitions,
+    reading_chain,
+    simpler_definition,
+)
 
 
 class _Scale(NamedTuple):
@@ -350,12 +354,23 @@ def _factor_path(start: Unit, end: Unit) -> Path:
     existing = known_product(factors)
     if existing is not None:
         factors = existing.factors
-    path = _reduce(factors, lambda unit: simpler_definition(unit, _ratios))
-    if path is None:
-        path = _reduce(factors, _grounded_definitions().get)
-    if path is None:
-        raise ConversionNotFound(f"No conversion from {start} to {end}")
-    return path
+    simpler = functools.partial(simpler_definition, known=_ratios)
+    for define in (simpler, lambda unit: _grounded_definitions().get(unit)):
+        # Factors express intervals. A whole reading keeps the zero point of
+        # its scale until a definition turns it into a product.
+        source, target = reading_chain(start, define), reading_chain(end, define)
+        opening, closing = _follow(source), _follow(target[::-1])
+        if any(isinstance(step, _Affine) and step.offset for step in opening + closing):
+            path = _reduce(quotient(source[-1], target[-1]), define)
+        else:
+            path, opening, closing = _reduce(factors, define), [], []
+        if path is not None:
+            return [*opening, *path, *closing]
+    raise ConversionNotFound(f"No conversion from {start} to {end}")
+
+
+def _follow(chain: List[Unit]) -> Path:
+    return [step for a, b in zip(chain, chain[1:]) for step in _search(a, b)]
 
 
 @functools.lru_cache(maxsize=None)
@@ -363,7 +378,7 @@ def _grounded_definitions() -> Dict[Unit, Unit]:
     return grounded_definitions(_ratios)
 
 
-def _reduce(factors: Factors, define: Callable[[Unit], Unit | None]) -> Path | None:
+def _reduce(factors: Factors, define: Definer) -> Path | None:
     path: Path = []
     pending = list(factors.items())
     powers: Dict[Unit, int] = defaultdict(int)
