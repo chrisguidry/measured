@@ -52,7 +52,8 @@ Attributes: Units of light
     Phot (Unit): Illuminance, 1 lm/cm².  Its symbol is spelled out, because `ph`
         looks like part of the speeds `mph` and `kph`.
 
-    Lambert (Unit): Luminance, 1/π cd/cm²
+    Lambert (Unit): Luminance, 1/π cd/cm².  Its symbol is spelled out, because
+        `L` is the liter.
 
 Attributes: Electrostatic units, shared by the Gaussian system
 
@@ -193,7 +194,8 @@ Phot = Illuminance.unit("phot", "phot")
 Phot.equals(10_000 * Lux)
 
 # https://en.wikipedia.org/wiki/Lambert_(unit)
-Lambert = (LuminousIntensity / Length**2).unit("lambert", "La")
+# The published symbol, "L", is the liter.
+Lambert = (LuminousIntensity / Length**2).unit("lambert", "lambert")
 Lambert.equals(10_000 / π * Candela / Meter**2)
 
 # Electrostatic units.  Their sizes follow from the speed of light, so they are
@@ -240,7 +242,8 @@ Abvolt = Potential.unit("abvolt", "abV")
 conversions.equate(100_000_000 * Abvolt, 1 * Volt)
 
 Abohm = Unit.derive(Abvolt / Abampere, "abohm", "abΩ")
-Abmho = Unit.derive(Abampere / Abvolt, "abmho", "abS")
+# The abmho has no published symbol.
+Abmho = Unit.derive(Abampere / Abvolt, "abmho", "abmho")
 Abfarad = Unit.derive(Abcoulomb / Abvolt, "abfarad", "abF")
 Abhenry = Unit.derive(Abvolt * Second / Abampere, "abhenry", "abH")
 
