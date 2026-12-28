@@ -2202,7 +2202,7 @@ MagneticBField = Dimension.derive(Potential * Time / Area, name="magnetic B-fiel
 LuminousFlux = LuminousIntensity * SolidAngle
 Illuminance = Dimension.derive(LuminousIntensity / Area, name="illuminance")
 
-RadioactiveDose = Dimension.derive(Power / Mass, name="radioactivedose")
+RadioactiveDose = Dimension.derive(Energy / Mass, name="radioactivedose")
 
 Catalysis = Dimension.derive(AmountOfSubstance / Time, name="catalysis")
 

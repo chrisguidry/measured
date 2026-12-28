@@ -9,6 +9,7 @@ from measured import (
     Charge,
     Current,
     Dimension,
+    Energy,
     Frequency,
     Length,
     LuminousIntensity,
@@ -16,14 +17,17 @@ from measured import (
     Number,
     PlaneAngle,
     Potential,
+    RadioactiveDose,
     Resistance,
     SolidAngle,
     Speed,
     Temperature,
     Time,
+    Unit,
     Volume,
 )
 from measured.hypothesis import dimensions
+from measured.si import Gray, Sievert
 
 
 @pytest.fixture(scope="module")
@@ -274,3 +278,10 @@ def test_testing_factors(factor: Dimension, whole: Dimension) -> None:
 )
 def test_testing_non_factors(nonfactor: Dimension, whole: Dimension) -> None:
     assert not nonfactor.is_factor(whole)
+
+
+# https://www.bipm.org/en/publications/si-brochure (Table 4: Gy = Sv = J/kg)
+@pytest.mark.parametrize("unit", [Gray, Sievert])
+def test_radiation_dose_is_energy_per_mass(unit: Unit) -> None:
+    assert RadioactiveDose is Energy / Mass
+    assert unit.dimension is RadioactiveDose
