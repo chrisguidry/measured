@@ -35,7 +35,7 @@ def test_dimensions(unit: Unit, dimension: object) -> None:
     "unit, symbol",
     [
         (radiation.Curie, "Ci"),
-        (radiation.Rad, "rd"),
+        (radiation.Rad, "RAD"),
         (radiation.Rem, "rem"),
         (radiation.Roentgen, "roentgen"),
     ],
