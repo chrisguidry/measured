@@ -32,7 +32,7 @@ Attributes: Units of length
 
     毛 (Unit): Mō, 1/10 rin
     厘 (Unit): Rin, 1/10 bu
-    分 (Unit): Bu, 1/10 sun
+    分 (Unit): Bu, 1/10 sun.  It parses as `length-bu`, because `bu` is the bushel.
     寸 (Unit): Sun, 1/10 shaku
     尺 (Unit): Shaku, 10/33 meters
     間 (Unit): Ken, 6 shaku
@@ -92,7 +92,8 @@ conversions.equate(10 * 寸, 1 * 尺)
 Sun = 寸
 
 分 = Length.unit(name="分", symbol="分")
-分.alias(name="bu")
+# "bu" is the bushel.
+分.alias(name="length bu", symbol="length-bu")
 conversions.equate(10 * 分, 1 * 寸)
 Bu = 分
 
@@ -250,7 +251,8 @@ Fun = Mass分
 Hyakume = 百目
 
 斤 = Mass.unit(name="斤", symbol="斤")
-斤.alias(name="kin")
+# Without the symbol, "kin" would parse as a thousand inches.
+斤.alias(name="kin", symbol="kin")
 斤.equals(160 * 匁)
 Kin = 斤
 

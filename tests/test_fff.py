@@ -21,7 +21,7 @@ from measured.us import Inch, Mile, Pound, SurveyFoot
 def test_furlong() -> None:
     assert Furlong.dimension is Length
     assert Furlong.name == "furlong"
-    assert Furlong.symbol == "fur."
+    assert Furlong.symbol == "fur"
     assert 1 * Furlong == approximately(201.168 * Meter, 3e-6)
     assert 1 * Furlong == 660 * SurveyFoot
 

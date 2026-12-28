@@ -62,12 +62,16 @@ from .si import (
 # Length
 # https://en.wikipedia.org/wiki/United_States_customary_units#Length
 
-Point = Length.unit(name="point", symbol="p.")
+Point = Length.unit(name="point", symbol="p")
+Point.alias(symbol="p.")
 
-Pica = Length.unit(name="pica", symbol="P.")
+# "P" is the poise.
+Pica = Length.unit(name="pica", symbol="pica")
+Pica.alias(symbol="P.")
 Pica.equals(12 * Point)
 
-Inch = Length.unit(name="inch", symbol="in.")
+Inch = Length.unit(name="inch", symbol="in")
+Inch.alias(symbol="in.")
 Inch.equals(6 * Pica)
 conversions.equate(5000 * Inch, 127 * Meter)
 
@@ -75,14 +79,17 @@ conversions.equate(5000 * Inch, 127 * Meter)
 Hand = Length.unit(name="hand", symbol="hh")
 Hand.equals(4 * Inch)
 
-Foot = Length.unit(name="foot", symbol="ft.")
+Foot = Length.unit(name="foot", symbol="ft")
+Foot.alias(symbol="ft.")
 Foot.equals(12 * Inch)
 
-Yard = Length.unit(name="yard", symbol="yd.")
+Yard = Length.unit(name="yard", symbol="yd")
+Yard.alias(symbol="yd.")
 Yard.equals(3 * Foot)
 Yard.equals(36 * Inch)
 
-Mile = Length.unit(name="mile", symbol="mi.")
+Mile = Length.unit(name="mile", symbol="mi")
+Mile.alias(symbol="mi.")
 Mile.equals(5280 * Foot)
 Mile.equals(1760 * Yard)
 
@@ -91,34 +98,41 @@ Mile.equals(1760 * Yard)
 SurveyFoot = Length.unit("US survey foot", "US-survey-foot")
 conversions.equate(3937 * SurveyFoot, 1200 * Meter)
 
-Link = Length.unit(name="link", symbol="li.")
+Link = Length.unit(name="link", symbol="li")
+Link.alias(symbol="li.")
 conversions.equate(50 * Link, 33 * SurveyFoot)
 
 Rod = Length.unit(name="rod", symbol="rd.")
 Rod.equals(25 * Link)
 
-Chain = Length.unit(name="chain", symbol="ch.")
+Chain = Length.unit(name="chain", symbol="ch")
+Chain.alias(symbol="ch.")
 Chain.equals(4 * Rod)
 
-Furlong = Length.unit(name="furlong", symbol="fur.")
+Furlong = Length.unit(name="furlong", symbol="fur")
+Furlong.alias(symbol="fur.")
 Furlong.equals(10 * Chain)
 
 StatuteMile = Length.unit(name="US statute mile", symbol="US-statute-mile")
 StatuteMile.equals(8 * Furlong)
 
-League = Length.unit(name="league", symbol="lea.")
+League = Length.unit(name="league", symbol="lea")
+League.alias(symbol="lea.")
 League.equals(3 * StatuteMile)
 
 # Nautical Units
 
-Fathom = Length.unit(name="fathom", symbol="ftm.")
+Fathom = Length.unit(name="fathom", symbol="ftm")
+Fathom.alias(symbol="ftm.")
 Fathom.equals(2 * Yard)
 Fathom.equals(6 * Foot)
 
-Cable = Length.unit(name="cable", symbol="cb.")
+Cable = Length.unit(name="cable", symbol="cb")
+Cable.alias(symbol="cb.")
 Cable.equals(120 * Fathom)
 
-NauticalMile = Length.unit(name="nautical mile", symbol="nmi.")
+NauticalMile = Length.unit(name="nautical mile", symbol="nmi")
+NauticalMile.alias(symbol="nmi.")
 NauticalMile.equals(1852 * Meter)
 
 Knot = Unit.derive(NauticalMile / Hour, name="knot", symbol="kn")
@@ -135,7 +149,8 @@ Acre.equals(43560 * Foot**2)
 Section = Area.unit(name="section", symbol="section")
 Section.equals(640 * Acre)
 
-SurveyTownship = Area.unit(name="survey township", symbol="twp.")
+SurveyTownship = Area.unit(name="survey township", symbol="twp")
+SurveyTownship.alias(symbol="twp.")
 SurveyTownship.equals(36 * Section)
 
 
@@ -151,52 +166,67 @@ Rick.equals(4 * Foot * 8 * Foot * 16 * Inch)
 Cord = Volume.unit(name="cord", symbol="cord")
 Cord.equals(4 * Foot * 8 * Foot * 4 * Foot)
 
-AcreFoot = Volume.unit(name="acre-foot", symbol="acre-ft.")
+AcreFoot = Volume.unit(name="acre-foot", symbol="acre-ft")
+AcreFoot.alias(symbol="acre-ft.")
 AcreFoot.equals(43560 * Foot**3)
 
 # Fluid Volume
 # https://en.wikipedia.org/wiki/United_States_customary_units#Fluid_volume
 
-Minim = Volume.unit(name="minim", symbol="min.")
+# "min" is the minute.
+Minim = Volume.unit(name="minim", symbol="minim")
+Minim.alias(symbol="min.")
 
-FluidDram = Volume.unit(name="fluid dram", symbol="fl.dr.")
+FluidDram = Volume.unit(name="fluid dram", symbol="fl-dr")
+FluidDram.alias(symbol="fl.dr.")
 FluidDram.equals(60 * Minim)
 
-Teaspoon = Volume.unit(name="teaspoon", symbol="tsp.")
+Teaspoon = Volume.unit(name="teaspoon", symbol="tsp")
+Teaspoon.alias(symbol="tsp.")
 Teaspoon.equals(80 * Minim)
 
-Tablespoon = Volume.unit(name="tablespoon", symbol="tbsp.")
+Tablespoon = Volume.unit(name="tablespoon", symbol="tbsp")
+Tablespoon.alias(symbol="tbsp.")
 Tablespoon.equals(3 * Teaspoon)
 Tablespoon.equals(4 * FluidDram)
 
-FluidOunce = Volume.unit(name="fluid ounce", symbol="fl.oz.")
+FluidOunce = Volume.unit(name="fluid ounce", symbol="fl-oz")
+FluidOunce.alias(symbol="fl.oz.")
 FluidOunce.equals(2 * Tablespoon)
 
-Shot = Volume.unit(name="shot", symbol="jig.")
+Shot = Volume.unit(name="shot", symbol="jig")
+Shot.alias(symbol="jig.")
 Shot.equals(3 * Tablespoon)
 
-Gill = Volume.unit(name="gill", symbol="gi.")
+Gill = Volume.unit(name="gill", symbol="gi")
+Gill.alias(symbol="gi.")
 Gill.equals(4 * FluidOunce)
 
-Cup = Volume.unit(name="cup", symbol="c.")
+# "c" would read "cc" as hundredths of a cup.
+Cup = Volume.unit(name="cup", symbol="cup")
+Cup.alias(symbol="c.")
 Cup.equals(2 * Gill)
 Cup.equals(8 * FluidOunce)
 
-Pint = Volume.unit(name="pint", symbol="pt.")
+Pint = Volume.unit(name="pint", symbol="pt")
+Pint.alias(symbol="pt.")
 Pint.equals(2 * Cup)
 
-Quart = Volume.unit(name="quart", symbol="qt.")
+Quart = Volume.unit(name="quart", symbol="qt")
+Quart.alias(symbol="qt.")
 Quart.equals(2 * Pint)
 
-Pottle = Volume.unit(name="pottle", symbol="pot.")
+Pottle = Volume.unit(name="pottle", symbol="pot")
+Pottle.alias(symbol="pot.")
 Pottle.equals(2 * Quart)
 
-Gallon = Volume.unit(name="gallon", symbol="gal.")
-Gallon.alias(symbol="gal")
+Gallon = Volume.unit(name="gallon", symbol="gal")
+Gallon.alias(symbol="gal.")
 Gallon.equals(4 * Quart)
 Gallon.equals(231 * Inch**3)
 
-Barrel = Volume.unit(name="barrel", symbol="bbl.")
+Barrel = Volume.unit(name="barrel", symbol="bbl")
+Barrel.alias(symbol="bbl.")
 Barrel.equals(42 * Gallon)
 
 Hogshead = Volume.unit(name="hogshead", symbol="hogshead")
@@ -213,10 +243,12 @@ DryQuart.equals(2 * DryPint)
 DryGallon = Volume.unit(name="dry gallon", symbol="dry-gallon")
 DryGallon.equals(4 * DryQuart)
 
-Peck = Volume.unit(name="peck", symbol="pk.")
+Peck = Volume.unit(name="peck", symbol="pk")
+Peck.alias(symbol="pk.")
 Peck.equals(2 * DryGallon)
 
-Bushel = Volume.unit(name="bushel", symbol="bu.")
+Bushel = Volume.unit(name="bushel", symbol="bu")
+Bushel.alias(symbol="bu.")
 Bushel.equals(4 * Peck)
 conversions.equate(100 * Bushel, 215_042 * Inch**3)
 
@@ -233,7 +265,8 @@ Grain = avoirdupois.Grain
 Ounce = avoirdupois.Ounce
 Pound = avoirdupois.Pound
 
-Hundredweight = Mass.unit("US hundredweight", "cwt.")
+Hundredweight = Mass.unit("US hundredweight", "cwt")
+Hundredweight.alias(symbol="cwt.")
 Hundredweight.equals(100 * Pound)
 Hundredweight.equals(45.359237 * Kilo * Gram)
 

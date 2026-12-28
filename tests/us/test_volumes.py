@@ -76,7 +76,7 @@ def test_cord_and_rick() -> None:
 def test_acrefoot() -> None:
     assert AcreFoot.dimension is Volume
     assert AcreFoot.name == "acre-foot"
-    assert AcreFoot.symbol == "acre-ft."
+    assert AcreFoot.symbol == "acre-ft"
     assert 1 * AcreFoot == 1 * Acre * Foot
     assert 1 * AcreFoot == approximately(325851 * Gallon, within=2e-6)
     assert 1 * AcreFoot == approximately(1233 * Meter**3, within=4e-4)
